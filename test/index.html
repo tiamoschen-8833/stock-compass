@@ -1584,12 +1584,12 @@ function sgCard({id,E,P}){
       <div><b>結構備註</b>${E.notes.map(n=>`<div>• ${n}</div>`).join('')}</div></div></div>`;
 }
 function sgSpark(px,i,E){
-  const s=Math.max(0,i-119), seg=px.slice(s,i+1), n=seg.length, W=1200, H=360, PL=10, PR=140, PT=40, PB=30;
+  const s=Math.max(0,i-119), seg=px.slice(s,i+1), n=seg.length, W=Math.max(560,Math.min(1800,((document.getElementById('main')||{}).clientWidth||1340)-100)), H=340, PL=10, PR=130, PT=40, PB=30;
   const cl=px.slice(0,i+1).map(x=>x[4]); const mline=k=>seg.map((_,t)=>s+t>=k-1?MA(cl,k,s+t):null);
   const a20=mline(20), a60=mline(60);
   const vals=[...seg.map(x=>x[2]),...seg.map(x=>x[3]),...a20.filter(v=>v!=null),...a60.filter(v=>v!=null)]; if(E.stop) vals.push(E.stop); if(E.target&&E.target<Math.max(...vals)*1.15) vals.push(E.target);
   const hi=Math.max(...vals), lo=Math.min(...vals), r=hi-lo||1, X=t=>PL+(t/(n-1))*(W-PL-PR), Y=v=>PT+(hi-v)/r*(H-PT-PB);
-  const ts=c=>`style="font-size:14px;fill:${c}"`;
+  const ts=c=>`style="font-size:13px;fill:${c}"`;
   const path=a=>{ let d=''; a.forEach((v,t)=>{ if(v==null) return; d+=(d?'L':'M')+X(t).toFixed(1)+' '+Y(v).toFixed(1); }); return d; };
   const lv=[[E.L,'var(--down)','L'],[E.L2&&E.L2!==E.L?E.L2:null,'var(--down)','L2'],[E.H,'var(--accent)','H'],[E.stop,'var(--bad)','停損'],[E.target,'var(--good)','目標']]
     .filter(([v])=>v!=null&&v<=hi&&v>=lo).map(([v,c,t])=>({v,c,t,y:Y(v)})).sort((a,b)=>a.y-b.y);
@@ -1984,6 +1984,7 @@ function readHash(){
   return true;
 }
 window.addEventListener('hashchange',()=>{ if(readHash()){ closeModal(); render(); } });
+let sgRT; window.addEventListener('resize',()=>{ if(S.view!=='signal') return; clearTimeout(sgRT); sgRT=setTimeout(()=>render(),200); });
 window.addEventListener('popstate',()=>{ if(readHash()){ closeModal(); render(); } });
 function renderFoot(){ const b=$('#fmBtn'); if(b) b.textContent=fmToken()?'✓ FinMind 金鑰已設定':'資料金鑰設定'; }
 function render(push){
