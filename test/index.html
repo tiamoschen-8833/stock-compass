@@ -1584,7 +1584,7 @@ function sgCard({id,E,P}){
       <div><b>結構備註</b>${E.notes.map(n=>`<div>• ${n}</div>`).join('')}</div></div></div>`;
 }
 function sgSpark(px,i,E){
-  const s=Math.max(0,i-119), seg=px.slice(s,i+1), n=seg.length, W=900, H=360, PL=10, PR=140, PT=40, PB=30;
+  const s=Math.max(0,i-119), seg=px.slice(s,i+1), n=seg.length, W=1200, H=360, PL=10, PR=140, PT=40, PB=30;
   const cl=px.slice(0,i+1).map(x=>x[4]); const mline=k=>seg.map((_,t)=>s+t>=k-1?MA(cl,k,s+t):null);
   const a20=mline(20), a60=mline(60);
   const vals=[...seg.map(x=>x[2]),...seg.map(x=>x[3]),...a20.filter(v=>v!=null),...a60.filter(v=>v!=null)]; if(E.stop) vals.push(E.stop); if(E.target&&E.target<Math.max(...vals)*1.15) vals.push(E.target);
