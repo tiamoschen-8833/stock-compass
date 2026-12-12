@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: node scripts/etf-holdings.mjs
+      - run: node scripts/etf-debug.mjs; exit 1
       - name: 提交結果
         run: |
           if [ -z "$(git status --porcelain etf-holdings.json)" ]; then echo "沒有變更"; exit 0; fi
