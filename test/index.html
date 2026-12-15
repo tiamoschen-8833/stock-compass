@@ -1644,8 +1644,9 @@ function posEval(id,E){
   O.v=v; O.why=why; return O;
 }
 function posGauge(O,E){
-  const pts=[[O.stop,'停損','var(--bad)'],[E.L2,'L2','var(--down)'],[O.P.avgA,'成本',TR_COL],[E.H,'H','var(--accent)'],[O.tgt,'目標','var(--good)'],[O.close,'現價','var(--ink)']].filter(x=>x[0]!=null);
-  if(pts.length<3) return '';
+  // 停損／L2／H／目標尚未成形時（例如尚未打底），仍以 MA20、MA60 與前低 L 作參考，位置尺不會消失
+  const pts=[[O.stop,'停損','var(--bad)'],[E.L2,'L2','var(--down)'],[E.L2==null?E.L:null,'前低 L','var(--down)'],[O.P.avgA,'成本',TR_COL],[E.H,'H','var(--accent)'],[O.tgt,'目標','var(--good)'],[E.m20,'MA20','var(--ma20)'],[E.t60?.m,'MA60','var(--ma60)'],[O.close,'現價','var(--ink)']].filter(x=>x[0]!=null&&isFinite(x[0]));
+  if(pts.length<2) return '';
   // 依畫面實際寬度繪製，字級固定不放大；標籤自動分行避免重疊
   const W=Math.max(320,Math.min(1600,((document.getElementById('main')||{}).clientWidth||900)-60)), PL=10, PR=10, FS=13;
   const vs=pts.map(x=>x[0]), lo=Math.min(...vs), hi=Math.max(...vs), r=hi-lo||1, X=v=>PL+(v-lo)/r*(W-PL-PR);
@@ -1657,10 +1658,10 @@ function posGauge(O,E){
   const RH=20, Y0=60, H=Y0+rows.length*RH;
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:100%;height:auto;display:block;margin:8px 0 2px" role="img" aria-label="停損、L2、成本、H、目標與現價的位置">
     <rect x="${PL}" y="26" width="${W-PL-PR}" height="8" rx="4" fill="var(--sunk)"/>${seg(O.stop,O.P.avgA,'var(--bad)')}${seg(O.P.avgA,O.tgt,'var(--good)')}
-    ${L.map(o=>{ const ty=Y0+o.row*RH, tx=o.left;
-      return `<line x1="${o.x}" x2="${o.x}" y1="${o.big?16:20}" y2="${o.big?44:40}" stroke="${o.c}" stroke-width="${o.big?3:2}"/>`
-        +(o.row?`<line x1="${o.x}" x2="${o.x}" y1="44" y2="${ty-FS}" stroke="${o.c}" stroke-width="1" stroke-dasharray="2 3" opacity=".7"/>`:'')
-        +`<text x="${tx}" y="${ty}" style="font-size:${FS}px;fill:${o.c};font-weight:${o.big?600:400}">${o.s}</text>`; }).join('')}</svg>`;
+    ${L.map(o=>`<line x1="${o.x}" x2="${o.x}" y1="${o.big?16:20}" y2="${o.big?44:40}" stroke="${o.c}" stroke-width="${o.big?3:2}"/>`
+        +(o.row?`<line x1="${o.x}" x2="${o.x}" y1="44" y2="${Y0+o.row*RH-FS}" stroke="${o.c}" stroke-width="1" stroke-dasharray="2 3" opacity=".7"/>`:'')).join('')}
+    ${L.map(o=>`<rect x="${o.left-3}" y="${Y0+o.row*RH-FS}" width="${o.w+6}" height="${FS+5}" fill="var(--surface)"/>`).join('')}
+    ${L.map(o=>`<text x="${o.left}" y="${Y0+o.row*RH}" style="font-size:${FS}px;fill:${o.c};font-weight:${o.big?600:400};paint-order:stroke;stroke:var(--surface);stroke-width:5px;stroke-linejoin:round">${o.s}</text>`).join('')}</svg>`;
 }
 function posPanel(id,E){
   const O=posEval(id,E), P=O?.P, f=S.trForm||{};
@@ -1688,7 +1689,7 @@ function posPanel(id,E){
     h+=`<div class="tr-verdict ${tone}"><b>${title}</b><span>${txt}</span></div>`;
     if(O.why.length) h+=`<div style="margin-top:6px">${O.why.map(([t,m])=>`<div class="tr-why ${t}">${t==='warn'?'⚠':t==='good'?'✓':'•'} ${m}</div>`).join('')}</div>`;
     h+=posGauge(O,E);
-    const lv=[['持倉停損',O.stop,O.stopSrc],['L2 第二低',E.L2,'守住＝底部仍成立'],['MA20',E.m20,'跌破且下彎為減碼警示'],['H 反彈高',E.H,'收盤突破＝反彈確認'],['MA60',E.t60?.m,'中期壓力／支撐'],['第一目標',O.tgt,'可分批獲利']].filter(x=>x[1]!=null);
+    const lv=[['持倉停損',O.stop,O.stopSrc],['L2 第二低',E.L2,'守住＝底部仍成立'],[E.L2==null?'L 前低':null,E.L2==null?E.L:null,'跌破＝仍在創低'],['MA20',E.m20,'跌破且下彎為減碼警示'],['H 反彈高',E.H,'收盤突破＝反彈確認'],['MA60',E.t60?.m,'中期壓力／支撐'],['第一目標',O.tgt,'可分批獲利']].filter(x=>x[1]!=null);
     h+=`<div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>價位</th><th class="r">價格</th><th class="r">距現價</th><th class="r">相對成本</th><th class="r">到價時損益（帳面）</th><th>意義</th></tr></thead><tbody>
       <tr class="tr-cost"><td><b>我的成本</b></td><td class="r num">${nf(P.avgA)}</td><td class="r num ${cls(P.avgA/O.close-1)}">${pct(P.avgA/O.close-1)}</td><td class="r">—</td><td class="r num">0</td><td>${P.avgA!==P.avg?'已依減資／分割還原，原始均價 '+nf(P.avg):'平均成本（不含費用）'}</td></tr>
       ${lv.map(([t,v,m])=>{ const pl=(v-P.avgA)*P.sh; return `<tr><td>${t}</td><td class="r num">${nf(v)}</td><td class="r num ${cls(v/O.close-1)}">${pct(v/O.close-1)}</td><td class="r num ${cls(v/P.avgA-1)}">${pct(v/P.avgA-1)}</td><td class="r num ${cls(pl)}">${pl>0?'+':''}${nf(pl,0)}</td><td class="cap" style="margin:0">${m}</td></tr>`; }).join('')}</tbody></table></div>`;
