@@ -1635,13 +1635,21 @@ function posEval(id,E){
 function posGauge(O,E){
   const pts=[[O.stop,'停損','var(--bad)'],[E.L2,'L2','var(--down)'],[O.P.avgA,'成本',TR_COL],[E.H,'H','var(--accent)'],[O.tgt,'目標','var(--good)'],[O.close,'現價','var(--ink)']].filter(x=>x[0]!=null);
   if(pts.length<3) return '';
-  const vs=pts.map(x=>x[0]), lo=Math.min(...vs), hi=Math.max(...vs), r=hi-lo||1, W=720, PL=12, PR=12, X=v=>PL+(v-lo)/r*(W-PL-PR);
-  const seg=(a,b,c)=>a!=null&&b!=null?`<rect x="${Math.min(X(a),X(b))}" y="30" width="${Math.abs(X(b)-X(a))}" height="8" rx="4" fill="${c}" opacity=".35"/>`:'';
-  pts.sort((a,b)=>a[0]-b[0]); let lastX=-999, row=0;
-  return `<svg viewBox="0 0 ${W} 92" style="width:100%;height:auto;display:block;margin:6px 0 2px" role="img" aria-label="停損、成本、現價與目標的位置">
-    <rect x="${PL}" y="30" width="${W-PL-PR}" height="8" rx="4" fill="var(--sunk)"/>${seg(O.stop,O.P.avgA,'var(--bad)')}${seg(O.P.avgA,O.tgt,'var(--good)')}
-    ${pts.map(([v,t,c])=>{ const x=X(v); row=x-lastX<120?1-row:0; lastX=x; const big=t==='現價'||t==='成本';
-      return `<line x1="${x}" x2="${x}" y1="${big?22:26}" y2="${big?46:42}" stroke="${c}" stroke-width="${big?3:2}"/><text x="${x}" y="${row?86:62}" text-anchor="${x<PL+50?'start':x>W-PR-50?'end':'middle'}" style="font-size:12.5px;fill:${c};font-weight:${big?600:400}">${t} ${nf(v)}</text>`; }).join('')}</svg>`;
+  // 依畫面實際寬度繪製，字級固定不放大；標籤自動分行避免重疊
+  const W=Math.max(320,Math.min(1600,((document.getElementById('main')||{}).clientWidth||900)-60)), PL=10, PR=10, FS=13;
+  const vs=pts.map(x=>x[0]), lo=Math.min(...vs), hi=Math.max(...vs), r=hi-lo||1, X=v=>PL+(v-lo)/r*(W-PL-PR);
+  const tw=s=>[...s].reduce((a,ch)=>a+(/[　-鿿＀-￯]/.test(ch)?FS:FS*.6),0);
+  const seg=(a,b,c)=>a!=null&&b!=null?`<rect x="${Math.min(X(a),X(b))}" y="26" width="${Math.abs(X(b)-X(a))}" height="8" rx="4" fill="${c}" opacity=".35"/>`:'';
+  const L=pts.map(([v,t,c])=>{ const big=t==='現價'||t==='成本', s=t+' '+nf(v), w=tw(s)*(big?1.06:1), x=X(v); return {v,t,c,big,s,w,x,left:Math.min(Math.max(x-w/2,PL),W-PR-w)}; })
+    .sort((a,b)=>a.x-b.x||(b.big-a.big));
+  const rows=[]; L.forEach(o=>{ let k=rows.findIndex(end=>o.left>end+10); if(k<0){ k=rows.length; rows.push(-1e9); } rows[k]=o.left+o.w; o.row=k; });
+  const RH=20, Y0=60, H=Y0+rows.length*RH;
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:100%;height:auto;display:block;margin:8px 0 2px" role="img" aria-label="停損、L2、成本、H、目標與現價的位置">
+    <rect x="${PL}" y="26" width="${W-PL-PR}" height="8" rx="4" fill="var(--sunk)"/>${seg(O.stop,O.P.avgA,'var(--bad)')}${seg(O.P.avgA,O.tgt,'var(--good)')}
+    ${L.map(o=>{ const ty=Y0+o.row*RH, tx=o.left;
+      return `<line x1="${o.x}" x2="${o.x}" y1="${o.big?16:20}" y2="${o.big?44:40}" stroke="${o.c}" stroke-width="${o.big?3:2}"/>`
+        +(o.row?`<line x1="${o.x}" x2="${o.x}" y1="44" y2="${ty-FS}" stroke="${o.c}" stroke-width="1" stroke-dasharray="2 3" opacity=".7"/>`:'')
+        +`<text x="${tx}" y="${ty}" style="font-size:${FS}px;fill:${o.c};font-weight:${o.big?600:400}">${o.s}</text>`; }).join('')}</svg>`;
 }
 function posPanel(id,E){
   const O=posEval(id,E), P=O?.P, f=S.trForm||{};
