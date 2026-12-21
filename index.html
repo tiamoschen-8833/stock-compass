@@ -281,7 +281,7 @@ td.best{color:var(--good);font-weight:700}
 .tr-verdict.bad{border-color:var(--bad);background:var(--bad-soft)} .tr-verdict.bad b{color:var(--bad)}
 .tr-why{font-size:13px;padding:3px 2px;color:var(--ink)} .tr-why.warn{color:var(--warn)} .tr-why.good{color:var(--good)}
 .tr-lv td.r,.tr-lv th.r,.tr-log td.r,.tr-log th.r{text-align:right} .tr-cost td{color:#0ea5e9;font-weight:600}
-.tr-log{margin-top:12px} .tr-log summary{cursor:pointer;font-size:13.5px;color:var(--accent);font-weight:500}
+.tr-lots{margin:14px 0 12px} .tr-log{margin-top:12px} .tr-log summary{cursor:pointer;font-size:13.5px;color:var(--accent);font-weight:500}
 </style>
 </head>
 <body style="margin:0">
@@ -1600,6 +1600,27 @@ function trPos(id){
   }
   return {sh, cost, fees, realized, start, rows, err, avg:sh?cost/sh:null, avgA:sh?costA/sh:null};
 }
+// 逐筆持倉損益（只供列表顯示，不影響任何試算）：賣出依先進先出沖抵買進；賣出費稅依股數分攤，未曾賣出時合計等於「未實現損益（估）」
+function trLots(P,close){
+  let lots=[];
+  for(const r of P.rows){
+    if(r.side==='B') lots.push({tid:r.tid,d:r.d,px:r.px,sh0:r.sh,sh:r.sh,fee:r.fee,n:r.n});
+    else { let q=r.sh; for(const l of lots){ const u=Math.min(q,l.sh); l.sh-=u; q-=u; if(!q) break; } lots=lots.filter(l=>l.sh>0); }
+  }
+  const sh=lots.reduce((a,l)=>a+l.sh,0), mv=close*sh, out=trFee(mv)+Math.round(mv*TR_TAX);
+  lots.forEach(l=>{ l.cost=l.px*l.sh; l.gross=(close-l.px)*l.sh; l.net=l.gross-l.fee*l.sh/l.sh0-out*l.sh/sh; l.pct=close/l.px-1; });
+  return lots;
+}
+function trLotTable(O){
+  const P=O.P, L=trLots(P,O.close); if(!L.length) return '';
+  const sum=k=>L.reduce((a,l)=>a+l[k],0), sg=v=>(v>0?'+':'')+nf(v,0), sold=P.rows.some(r=>r.side==='S'), late=L.some(l=>l.d>O.date);
+  const row=l=>`<tr><td class="num">${l.d}${l.n?`<div class="cap" style="margin:0">${esc(l.n)}</div>`:''}</td><td class="r num">${nf(l.px)}</td><td class="r">${trQty(l.sh)}${l.sh<l.sh0?`<div class="cap" style="margin:0">原 ${trQty(l.sh0)}</div>`:''}</td><td class="r num">${nf(l.cost,0)}</td><td class="r num">${nf(O.close)}</td><td class="r num ${cls(l.pct)}">${pct(l.pct,true,2)}</td><td class="r num ${cls(l.gross)}">${sg(l.gross)}</td><td class="r num ${cls(l.net)}"><b>${sg(l.net)}</b>${l.sh>1000?`<div class="cap" style="margin:0">每張 ${sg(l.net/l.sh*1000)}</div>`:''}</td>
+    <td class="r" style="white-space:nowrap">${S.trDel===l.tid?`<button class="btn sm" style="color:var(--bad)" data-act="trDel" data-tid="${l.tid}">確認刪除</button> <button class="btn sm ghost" data-act="trDelX">取消</button>`:`<button class="btn sm ghost" data-act="trDel" data-tid="${l.tid}" aria-label="刪除 ${l.d} 買進 ${nf(l.px)} 這筆交易">刪除</button>`}</td></tr>`;
+  const T=sum('cost'), G=sum('gross'), N=sum('net');
+  return `<div class="tr-lots"><b style="font-size:14px">逐筆持倉損益（${L.length} 筆）</b><div class="tbl-wrap" style="margin-top:6px"><table class="mini-t tr-lv"><thead><tr><th>買進日期</th><th class="r">買進價</th><th class="r">數量</th><th class="r">成本金額</th><th class="r">現價</th><th class="r">漲跌幅</th><th class="r">帳面損益</th><th class="r">損益（估，扣費稅）</th><th></th></tr></thead><tbody>${L.map(row).join('')}
+    <tr style="font-weight:600"><td>合計</td><td class="r num">${nf(T/sum('sh'))}</td><td class="r">${trQty(sum('sh'))}</td><td class="r num">${nf(T,0)}</td><td class="r num">${nf(O.close)}</td><td class="r num ${cls(G)}">${pct(G/T,true,2)}</td><td class="r num ${cls(G)}">${sg(G)}</td><td class="r num ${cls(N)}">${sg(N)}</td><td></td></tr></tbody></table></div>
+    ${late?`<p class="cap" style="margin:6px 0 0">部分交易日晚於最新行情，損益暫以 ${O.date} 收盤價試算；收盤後按「更新此公司」即會更新。</p>`:''}${sold?`<p class="cap" style="margin:6px 0 0">已賣出的股數依先進先出沖抵較早買進的部位；上方持倉摘要採移動平均成本，兩者合計可能不同。</p>`:''}</div>`;
+}
 function posEval(id,E){
   const P=trPos(id); if(!P) return null;
   const c=co(id); if(!c||!E||E.i==null) return {P};
@@ -1685,6 +1706,7 @@ function posPanel(id,E){
       <div><small>現價 ${O.date}</small><b class="num">${nf(O.close)}</b><span class="${cls(O.uPct)}">${pct(O.uPct,true,2)}</span></div>
       <div><small>未實現損益（估）</small><b class="num ${cls(O.net)}">${O.net>0?'+':''}${nf(O.net,0)}</b><span>帳面 ${O.unreal>0?'+':''}${nf(O.unreal,0)}，扣買賣費稅後</span></div>
       ${P.realized?`<div><small>已實現損益（估）</small><b class="num ${cls(P.realized)}">${P.realized>0?'+':''}${nf(P.realized,0)}</b><span>元</span></div>`:''}</div>`;
+    h+=trLotTable(O);
     const [tone,title,txt]=O.v;
     h+=`<div class="tr-verdict ${tone}"><b>${title}</b><span>${txt}</span></div>`;
     if(O.why.length) h+=`<div style="margin-top:6px">${O.why.map(([t,m])=>`<div class="tr-why ${t}">${t==='warn'?'⚠':t==='good'?'✓':'•'} ${m}</div>`).join('')}</div>`;
@@ -2128,6 +2150,7 @@ const A={
     if(t.side==='S'){ const P=trPos(id), held=(P?.rows||[]).filter(r=>r.d<=t.d).reduce((a,r)=>a+(r.side==='B'?r.sh:-r.sh),0); if(sh>held) return toast(`賣出數量超過 ${t.d} 當時的持股（${trQty(Math.max(0,held))}）`); }
     S.trades={...(S.trades||{}),[id]:[...((S.trades||{})[id]||[]),t]}; trSave(); S.trForm=null; S.trOpen=false;
     toast(`已記錄：${t.d} ${t.side==='B'?'買進':'賣出'} ${nameOf(id)} ${trQty(sh)} @ ${nf(px)}`); render(); },
+  trDelX:()=>{ S.trDel=null; render(); },
   trDel:d=>{ if(S.trDel!==d.tid){ S.trDel=d.tid; render(); return; } const id=S.sigId; S.trades={...S.trades,[id]:(S.trades[id]||[]).filter(x=>x.tid!==d.tid)}; if(!S.trades[id].length) delete S.trades[id]; S.trDel=null; trSave(); toast('已刪除這筆交易'); render(); },
   trExport:()=>{ const n=Object.values(S.trades||{}).reduce((a,x)=>a+x.length,0); if(!n) return toast('目前沒有交易紀錄');
     const b=new Blob([JSON.stringify({app:'stock-compass-trades',v:1,exportedAt:new Date().toISOString(),trades:S.trades},null,2)],{type:'application/json'});
