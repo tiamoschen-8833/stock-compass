@@ -987,6 +987,7 @@ async function autoPrices(){
   let last=''; try{ last=LS.getItem('compass-pxslot2')||''; }catch(e){}
   const tx=taiex(), instLast=S.instMkt?.rows?.at(-1)?.[0]||'', stale=!autoPrices.tried&&(instLast<(tx.at(-1)?.[0]||'')||(S.instMkt?.rows?.length||0)<100);
   const done=last===slot||(last===today+'-pm'&&slot.endsWith('-am'));
+  if(!etfHeldPx.tried&&etfHeld().some(O=>O.P.sh&&O.date<today)){ etfHeldPx.tried=true; pxRunning=true; try{ if(await etfHeldPx()) render(); }catch(e){} pxRunning=false; }   // 持有的 ETF：每次開啟頁面補一次
   if(!stale&&done) return;
   autoPrices.tried=true;
   const ids=done?[]:S.me.watch.filter(id=>S.me.companies.includes(id)&&co(id));   // 本時段已更新過時，只補大盤與法人
@@ -1073,14 +1074,14 @@ function viewWatch(){
   if(!S.me.watch.length) return h+`<div class="empty">☆<b>尚未追蹤任何個股</b>在「財報健檢」查看公司時，按「加入追蹤」即可集中管理。<div style="margin-top:12px"><button class="btn pri" data-act="nav" data-v="health">前往財報健檢</button></div></div>`;
   const rows=S.me.watch.map(id=>{ const E=co(id)?signalEval(id):null, T=trPos(id); return {id,M:analyze(id),E,T:T?.sh?T:null,O:T?.sh&&E?posEval(id,E):null}; });
   rows.sort((a,b)=>(!!b.T)-(!!a.T));   // 持有中的個股排在最前面
-  const nHeld=rows.filter(r=>r.T).length;
+  const etfC=etfHeldCards(), nEtf=etfHeld().filter(O=>O.P.sh).length, nHeld=rows.filter(r=>r.T).length+nEtf;
   const env=rows.find(r=>r.E)?.E.env;
   h+=`<p style="margin:-8px 0 14px;color:var(--muted);font-size:14px">點選個股卡片，進入該股的「止跌反轉四道閘門」訊號分析與部位試算。</p>`;
   if(env&&!env.ok) h+=`<div class="banner warn"><b>大盤處於急跌環境</b>　${esc(env.text.split('；')[0])}，所有個股的閘門 4 暫不通過。</div>`;
   const cnt=k=>rows.filter(r=>r.E?.status===k).length;
   h+=`<div class="kpis">${[['可評估進場','good'],['打底待確認','info'],['初步止跌','warn'],['尚未打底','bad']].map(([k])=>`<div class="kpi"><small>${k}</small><b>${cnt(k)}</b><span>${k==='尚未打底'?'另有失效 '+cnt('失效／疑似假突破')+' 檔':'檔'}</span></div>`).join('')}</div>`;
   if(nHeld) h+=`<p class="cap" style="margin:-4px 0 12px"><span class="held-dot"></span>持有中 <b style="color:${TR_COL}">${nHeld}</b> 檔（排在最前面，外框與「持有」標記；成本與判讀依您在訊號分析頁記錄的交易）</p>`;
-  h+=`<div class="cards">${rows.map(({id,M,E,T,O})=>{ if(!M) return `<div class="cardc"><b>${esc(nameOf(id))} ${id}</b><span class="cap">尚無資料，請按「更新追蹤個股」</span></div>`;
+  h+=`<div class="cards">${etfC}${rows.map(({id,M,E,T,O})=>{ if(!M) return `<div class="cardc"><b>${esc(nameOf(id))} ${id}</b><span class="cap">尚無資料，請按「更新追蹤個股」</span></div>`;
     return `<div class="cardc wc${T?' held':''}" data-act="sgOpen" data-id="${id}" role="button" tabindex="0" aria-label="查看 ${esc(nameOf(id))} 訊號分析">
     <div class="row"><div><b style="font-size:17px">${esc(nameOf(id))}</b> <span class="num" style="color:var(--muted)">${id}</span>${T?' <span class="held-tag">持有</span>':''}</div>${ringMini(M.score)}</div>
     <div class="row"><span class="num" style="font-size:22px;font-weight:600">${nf(M.price,2)}</span><span class="num ${cls(M.chg)}">${pct(M.chg,true,2)}</span></div>
@@ -1208,6 +1209,7 @@ function viewEtf(){
   let h=topbar('Taiwan ETF center','台灣 ETF 專區',`<button class="btn" data-act="updMarket">↻ 更新 ETF 資料</button>`);
   h+=`<p style="margin:-8px 0 14px;color:var(--muted);font-size:14px">先用類型、成交值與漲跌縮小範圍，再逐檔核對追蹤標的與商品風險。資料日期 <b class="num">${lastDate||'—'}</b>｜盤後資料，非即時報價。</p>`;
   h+=`<div class="kpis"><div class="kpi"><small>收錄檔數</small><b>${all.length}</b><span>已載入行情 ${Object.keys(D).length} 檔</span></div><div class="kpi"><small>主動式 ETF</small><b>${all.filter(c=>etfType(c,DATA.etfList[c][0])==='主動式').length}</b><span>依代號與名稱整理</span></div><div class="kpi"><small>債券 ETF</small><b>${all.filter(c=>etfType(c,DATA.etfList[c][0])==='債券').length}</b><span>多數於櫃買中心掛牌</span></div><div class="kpi"><small>我的收藏</small><b>${S.me.etfFav.length}</b><span>${S.mode==='db'?'跟著帳號同步':'儲存在此瀏覽器'}</span></div></div>`;
+  h+=etfHeldSec();
   h+=`<div class="bar"><div class="field grow"><label for="eq">搜尋</label><input id="eq" data-inp="eq" placeholder="代號或名稱" value="${esc(S.etf.q)}"></div>
     <div class="field"><label for="et">類型</label><select id="et" data-chg="et">${ETF_TYPES.map(t=>`<option ${S.etf.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
     <div class="field"><label for="em">市場</label><select id="em" data-chg="em">${['全部','上市','上櫃'].map(t=>`<option ${S.etf.mkt===t?'selected':''}>${t}</option>`).join('')}</select></div>
@@ -1577,6 +1579,7 @@ const SG_TONE={'尚未打底':'bad','初步止跌':'warn','打底待確認':'inf
 function sgBadge(s){ const t=SG_TONE[s]; return `<span class="st ${t==='info'?'':t}" style="${t==='info'?'background:var(--accent-soft);color:var(--accent)':''}">${s}</span>`; }
 /* ---------- 交易紀錄與持倉判讀（只存在這台裝置的瀏覽器；不寫入公開的 GitHub 清單檔） ---------- */
 const TR_FEE=.001425, TR_FEEMIN=20, TR_TAX=.003, TR_COL='#0ea5e9';
+const isEtfId=id=>/^00/.test(id), trTax=id=>isEtfId(id)?.001:TR_TAX;   // 賣出證交稅：股票 0.3%、ETF 0.1%
 function trLoad(){ try{ const t=JSON.parse(LS.getItem('compass-trades')||'{}'); return t&&typeof t==='object'&&!Array.isArray(t)?t:{}; }catch(e){ return {}; } }
 function trSave(){ try{ LS.setItem('compass-trades',JSON.stringify(S.trades||{})); }catch(e){ toast('交易紀錄儲存失敗'); } }
 const trList=id=>((S.trades||{})[id]||[]).slice().sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:(a.ts||0)-(b.ts||0));
@@ -1593,7 +1596,7 @@ function trPos(id){
     const amt=t.px*t.sh, k=raw?trIdx(raw,t.d):-1, f=k>=0&&raw[k][4]?adj[k][4]/raw[k][4]:1, r={...t,amt,k,f};
     if(t.side==='B'){ if(sh===0){ start=t.d; cost=0; costA=0; fees=0; } r.fee=trFee(amt); sh+=t.sh; cost+=amt; costA+=amt*f; fees+=r.fee; }
     else { let q=t.sh; if(q>sh){ err.push(`${t.d} 賣出 ${trQty(q)} 超過當時持股 ${trQty(sh)}，以持股數計算`); q=sh; }
-      if(q>0){ const avg=cost/sh, fb=fees/sh; r.fee=trFee(t.px*q); r.tax=Math.round(t.px*q*TR_TAX);
+      if(q>0){ const avg=cost/sh, fb=fees/sh; r.fee=trFee(t.px*q); r.tax=Math.round(t.px*q*trTax(id));
         r.pl=(t.px-avg)*q-fb*q-r.fee-r.tax; realized+=r.pl; cost-=avg*q; costA-=costA/sh*q; fees-=fb*q; sh-=q; }
       if(sh===0){ cost=0; costA=0; fees=0; start=null; } }
     rows.push(r);
@@ -1601,25 +1604,61 @@ function trPos(id){
   return {sh, cost, fees, realized, start, rows, err, avg:sh?cost/sh:null, avgA:sh?costA/sh:null};
 }
 // 逐筆持倉損益（只供列表顯示，不影響任何試算）：賣出依先進先出沖抵買進；賣出費稅依股數分攤，未曾賣出時合計等於「未實現損益（估）」
-function trLots(P,close){
+function trLots(P,close,tax=TR_TAX){
   let lots=[];
   for(const r of P.rows){
     if(r.side==='B') lots.push({tid:r.tid,d:r.d,px:r.px,sh0:r.sh,sh:r.sh,fee:r.fee,n:r.n});
     else { let q=r.sh; for(const l of lots){ const u=Math.min(q,l.sh); l.sh-=u; q-=u; if(!q) break; } lots=lots.filter(l=>l.sh>0); }
   }
-  const sh=lots.reduce((a,l)=>a+l.sh,0), mv=close*sh, out=trFee(mv)+Math.round(mv*TR_TAX);
+  const sh=lots.reduce((a,l)=>a+l.sh,0), mv=close*sh, out=trFee(mv)+Math.round(mv*tax);
   lots.forEach(l=>{ l.cost=l.px*l.sh; l.gross=(close-l.px)*l.sh; l.net=l.gross-l.fee*l.sh/l.sh0-out*l.sh/sh; l.pct=close/l.px-1; });
   return lots;
 }
 function trLotTable(O){
-  const P=O.P, L=trLots(P,O.close); if(!L.length) return '';
+  const P=O.P, L=trLots(P,O.close,O.tax), di=O.id?` data-id="${O.id}"`:''; if(!L.length) return '';
   const sum=k=>L.reduce((a,l)=>a+l[k],0), sg=v=>(v>0?'+':'')+nf(v,0), sold=P.rows.some(r=>r.side==='S'), late=L.some(l=>l.d>O.date);
   const row=l=>`<tr><td class="num">${l.d}${l.n?`<div class="cap" style="margin:0">${esc(l.n)}</div>`:''}</td><td class="r num">${nf(l.px)}</td><td class="r">${trQty(l.sh)}${l.sh<l.sh0?`<div class="cap" style="margin:0">原 ${trQty(l.sh0)}</div>`:''}</td><td class="r num">${nf(l.cost,0)}</td><td class="r num">${nf(O.close)}</td><td class="r num ${cls(l.pct)}">${pct(l.pct,true,2)}</td><td class="r num ${cls(l.gross)}">${sg(l.gross)}</td><td class="r num ${cls(l.net)}"><b>${sg(l.net)}</b>${l.sh>1000?`<div class="cap" style="margin:0">每張 ${sg(l.net/l.sh*1000)}</div>`:''}</td>
-    <td class="r" style="white-space:nowrap">${S.trDel===l.tid?`<button class="btn sm" style="color:var(--bad)" data-act="trDel" data-tid="${l.tid}">確認刪除</button> <button class="btn sm ghost" data-act="trDelX">取消</button>`:`<button class="btn sm ghost" data-act="trDel" data-tid="${l.tid}" aria-label="刪除 ${l.d} 買進 ${nf(l.px)} 這筆交易">刪除</button>`}</td></tr>`;
+    <td class="r" style="white-space:nowrap">${S.trDel===l.tid?`<button class="btn sm" style="color:var(--bad)" data-act="trDel"${di} data-tid="${l.tid}">確認刪除</button> <button class="btn sm ghost" data-act="trDelX">取消</button>`:`<button class="btn sm ghost" data-act="trDel"${di} data-tid="${l.tid}" aria-label="刪除 ${l.d} 買進 ${nf(l.px)} 這筆交易">刪除</button>`}</td></tr>`;
   const T=sum('cost'), G=sum('gross'), N=sum('net');
   return `<div class="tr-lots"><b style="font-size:14px">逐筆持倉損益（${L.length} 筆）</b><div class="tbl-wrap" style="margin-top:6px"><table class="mini-t tr-lv"><thead><tr><th>買進日期</th><th class="r">買進價</th><th class="r">數量</th><th class="r">成本金額</th><th class="r">現價</th><th class="r">漲跌幅</th><th class="r">帳面損益</th><th class="r">損益（估，扣費稅）</th><th></th></tr></thead><tbody>${L.map(row).join('')}
     <tr style="font-weight:600"><td>合計</td><td class="r num">${nf(T/sum('sh'))}</td><td class="r">${trQty(sum('sh'))}</td><td class="r num">${nf(T,0)}</td><td class="r num">${nf(O.close)}</td><td class="r num ${cls(G)}">${pct(G/T,true,2)}</td><td class="r num ${cls(G)}">${sg(G)}</td><td class="r num ${cls(N)}">${sg(N)}</td><td></td></tr></tbody></table></div>
     ${late?`<p class="cap" style="margin:6px 0 0">部分交易日晚於最新行情，損益暫以 ${O.date} 收盤價試算；收盤後按「更新此公司」即會更新。</p>`:''}${sold?`<p class="cap" style="margin:6px 0 0">已賣出的股數依先進先出沖抵較早買進的部位；上方持倉摘要採移動平均成本，兩者合計可能不同。</p>`:''}</div>`;
+}
+// ETF 持倉：沿用同一份交易紀錄；ETF 沒有個股財報與四道閘門，只列成本、現價與損益
+function etfHeld(){
+  return Object.keys(S.trades||{}).filter(isEtfId).sort().map(id=>{ const P=trPos(id); if(!P) return null;
+    const l=(etfData()[id]?.px||[]).at(-1), O={id,P,tax:trTax(id),close:l?.[4]??null,date:l?.[0]||''};
+    if(P.sh&&O.close!=null){ O.mv=O.close*P.sh; O.unreal=(O.close-P.avg)*P.sh; O.uPct=O.close/P.avg-1; O.net=O.mv-trFee(O.mv)-Math.round(O.mv*O.tax)-P.cost-P.fees; }
+    return O; }).filter(Boolean);
+}
+function etfHeldSec(){
+  const X=etfHeld(); if(!X.length) return ''; const sg=v=>(v>0?'+':'')+nf(v,0);
+  return `<div class="panel tr-panel" id="etfHeld"><div class="tr-head"><div><b style="font-size:16px">我的 ETF 持倉</b><div class="cap" style="margin:2px 0 0">依交易紀錄計算，現價為最近收盤價；損益為估計值（手續費 0.1425%、ETF 證交稅 0.1%，未計券商折讓與配息）。ETF 不適用四道閘門，不列停損與目標。</div></div><button class="btn sm" data-act="updEtfHeld">↻ 更新持有 ETF 股價</button></div>
+    ${X.map(O=>{ const P=O.P; return `<div style="margin-top:14px"><b style="font-size:15px">${esc(nameOf(O.id))}</b> <span class="num" style="color:var(--muted)">${O.id}</span>
+      ${P.err.length?`<div class="banner warn" style="margin:10px 0 0">⚠ ${P.err.map(esc).join('；')}</div>`:''}
+      <div class="tr-kpis"><div><small>持有</small><b>${trQty(P.sh)}</b><span>${P.sh?'自 '+P.start:'已全部賣出'}</span></div>
+      ${P.sh?`<div><small>平均成本</small><b class="num">${nf(P.avg)}</b><span>成本金額 ${nf(P.cost,0)} 元</span></div>
+      ${O.close!=null?`<div><small>現價 ${O.date}</small><b class="num">${nf(O.close)}</b><span class="${cls(O.uPct)}">${pct(O.uPct,true,2)}</span></div>
+      <div><small>未實現損益（估）</small><b class="num ${cls(O.net)}">${sg(O.net)}</b><span>帳面 ${sg(O.unreal)}，扣買賣費稅後</span></div>`:'<div><small>現價</small><b>—</b><span>請按「更新持有 ETF 股價」</span></div>'}`:''}
+      ${P.realized?`<div><small>已實現損益（估）</small><b class="num ${cls(P.realized)}">${sg(P.realized)}</b><span>元</span></div>`:''}</div>
+      ${P.sh&&O.close!=null?trLotTable(O):''}
+      <details class="tr-log" data-etflog="${O.id}"><summary>交易紀錄（${P.rows.length} 筆）</summary><div class="tbl-wrap" style="margin-top:8px"><table class="mini-t"><thead><tr><th>日期</th><th>買賣</th><th class="r">價格</th><th class="r">數量</th><th class="r">金額</th><th class="r">損益（估）</th></tr></thead><tbody>${P.rows.slice().reverse().map(r=>`<tr><td class="num">${r.d}</td><td><span class="st ${r.side==='B'?'bull':'bear'}">${r.side==='B'?'買進':'賣出'}</span></td><td class="r num">${nf(r.px)}</td><td class="r">${trQty(r.sh)}</td><td class="r num">${nf(r.amt,0)}</td><td class="r num ${cls(r.pl)}">${r.pl!=null?sg(r.pl):'—'}</td></tr>`).join('')}</tbody></table></div></details></div>`; }).join('')}</div>`;
+}
+function etfHeldCards(){ return etfHeld().filter(O=>O.P.sh).map(O=>`<div class="cardc wc held" data-act="etfHeldOpen" role="button" tabindex="0" aria-label="查看 ${esc(nameOf(O.id))} 持倉">
+    <div class="row"><div><b style="font-size:17px">${esc(nameOf(O.id))}</b> <span class="num" style="color:var(--muted)">${O.id}</span> <span class="held-tag">持有</span></div><span class="tg">ETF</span></div>
+    <div class="row"><span class="num" style="font-size:22px;font-weight:600">${O.close!=null?nf(O.close):'—'}</span><span class="cap" style="margin:0">${O.date?O.date+' 收盤':'尚無行情'}</span></div>
+    <div class="held-box"><div><span>持有 <b>${trQty(O.P.sh)}</b>・成本 <b class="num">${nf(O.P.avg)}</b></span>${O.uPct!=null?`<b class="num ${cls(O.uPct)}">${pct(O.uPct,true,1)}</b>`:''}</div></div>
+    <div class="row"><span style="font-size:13px;color:var(--accent);font-weight:500">查看 ETF 持倉 →</span></div></div>`).join(''); }
+// 只更新持有中的 ETF（每檔 1 次查詢）；其他 ETF 仍由「更新 ETF 資料」處理
+async function etfHeldPx(){
+  const ids=etfHeld().filter(O=>O.P.sh).map(O=>O.id); let n=0;
+  for(const c of ids){
+    const r=(await bget(`dataset=TaiwanStockPrice&data_id=${c}&start_date=${dstr(new Date(Date.now()-50*864e5))}`)).filter(x=>x.date&&x.close!=null); if(!r.length) continue;
+    const D=etfData(), m=new Map((D[c]?.px||[]).map(x=>[x[0],x])); for(const x of r) m.set(x.date,[x.date,x.open,x.max,x.min,x.close,Math.round(x.Trading_Volume/1000),Math.round(x.Trading_money/1e4)]);
+    S.market={...(S.market||{taiex:taiex()}), etf:{...D,[c]:{n:DATA.etfList[c]?.[0]||nameOf(c),m:DATA.etfList[c]?.[1]||'',px:[...m.values()].sort((a,b)=>a[0]<b[0]?-1:1).slice(-260)}}}; n++;
+  }
+  if(n&&!S.db){ try{ LS.setItem('compass-market',JSON.stringify(S.market)); }catch(e){} }
+  return n;
 }
 function posEval(id,E){
   const P=trPos(id); if(!P) return null;
@@ -2150,8 +2189,10 @@ const A={
     if(t.side==='S'){ const P=trPos(id), held=(P?.rows||[]).filter(r=>r.d<=t.d).reduce((a,r)=>a+(r.side==='B'?r.sh:-r.sh),0); if(sh>held) return toast(`賣出數量超過 ${t.d} 當時的持股（${trQty(Math.max(0,held))}）`); }
     S.trades={...(S.trades||{}),[id]:[...((S.trades||{})[id]||[]),t]}; trSave(); S.trForm=null; S.trOpen=false;
     toast(`已記錄：${t.d} ${t.side==='B'?'買進':'賣出'} ${nameOf(id)} ${trQty(sh)} @ ${nf(px)}`); render(); },
+  etfHeldOpen:()=>{ A.nav({v:'etf'}); document.getElementById('etfHeld')?.scrollIntoView({block:'start'}); },
+  updEtfHeld:async()=>{ if(S.busy||pxRunning) return toast('正在更新其他資料，請稍後再試'); pxRunning=true; toast('正在更新持有 ETF 股價…'); try{ const n=await etfHeldPx(); render(); toast(n?`已更新 ${n} 檔持有 ETF 的股價`:'目前沒有新資料'); }catch(e){ toast(hostError(e),6000); } finally{ pxRunning=false; } },
   trDelX:()=>{ S.trDel=null; render(); },
-  trDel:d=>{ if(S.trDel!==d.tid){ S.trDel=d.tid; render(); return; } const id=S.sigId; S.trades={...S.trades,[id]:(S.trades[id]||[]).filter(x=>x.tid!==d.tid)}; if(!S.trades[id].length) delete S.trades[id]; S.trDel=null; trSave(); toast('已刪除這筆交易'); render(); },
+  trDel:d=>{ if(S.trDel!==d.tid){ S.trDel=d.tid; render(); return; } const id=d.id||S.sigId; S.trades={...S.trades,[id]:(S.trades[id]||[]).filter(x=>x.tid!==d.tid)}; if(!S.trades[id].length) delete S.trades[id]; S.trDel=null; trSave(); toast('已刪除這筆交易'); render(); },
   trExport:()=>{ const n=Object.values(S.trades||{}).reduce((a,x)=>a+x.length,0); if(!n) return toast('目前沒有交易紀錄');
     const b=new Blob([JSON.stringify({app:'stock-compass-trades',v:1,exportedAt:new Date().toISOString(),trades:S.trades},null,2)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='財報羅盤交易紀錄_'+trToday()+'.json'; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},500); toast(`已匯出 ${n} 筆交易紀錄`); },
