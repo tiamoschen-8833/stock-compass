@@ -1605,6 +1605,25 @@ function dipEval(px,i,ctx={}){
   const up=[[m20,'MA20'],[ctx.m60,'MA60'],[ctx.H,'H'],[mx(Math.max(0,t0-DP.fast+1),t0),'起跌高點']].filter(([v])=>v!=null&&v>=c*1.03).sort((a,b)=>a[0]-b[0]);
   D.tgt=up[0]||null; D.state=!D.base?'仍在探底':D.turn?'反轉訊號成形':'低點暫穩，訊號不足'; return D;
 }
+/* 大盤方向：加權指數與月線、季線的關係。偏多＝站上 MA20 且 MA20 上彎；偏空＝跌破且下彎；其餘為整理 */
+function mktDir(tx,date){
+  const q=(tx||[]).findIndex(x=>x[0]===date); if(q<65) return null;
+  const cl=tx.slice(0,q+1).map(x=>x[4]), c=cl[q], m20=MA(cl,20,q), p20=MA(cl,20,q-5), m60=MA(cl,60,q), up=m20>p20;
+  return {c,m20,m60,up,k:c>m20&&up?'偏多':c<m20&&!up?'偏空':'整理'};
+}
+/* 主力進出參考：三大法人與融資（代理指標，非券商分點）；d＝判讀日，lowD＝近 10 日低點日 */
+function dipChip(id,d,lowD){
+  const c=co(id), ch=chipOf(id), sfx=c?.m==='tpex'?'TWO':'TW', R={url:`https://tw.stock.yahoo.com/quote/${encodeURIComponent(id)}.${sfx}/broker-trading`};
+  if(!c||!ch) return R;
+  const px=adjPx(c.px), cut=px.adjusted?.[0]||'', ok=r=>r[0]>=cut&&r[0]<=d;
+  const inst=(ch.inst||[]).filter(ok), mg=(ch.mg||[]).filter(ok), vol=new Map(px.map(x=>[x[0],x[5]]));
+  if(inst.length>=5){ const w=inst.slice(-5), low=inst.filter(r=>r[0]>=lowD), S=(a,k)=>a.reduce((t,r)=>t+(r[k]||0),0), v=w.reduce((t,r)=>t+(vol.get(r[0])||0),0);
+    R.date=inst.at(-1)[0]; R.n5=[1,2,3].map(k=>S(w,k)); R.nl=low.length?[1,2,3].map(k=>S(low,k)):null; R.share=v?(R.n5[0]+R.n5[1])/v:null; }
+  if(mg.length>5&&mg.at(-6)[1]){ R.mgDate=mg.at(-1)[0]; R.mg=mg.at(-1)[1]; R.mg5=mg.at(-1)[1]-mg.at(-6)[1]; R.mgp=R.mg5/mg.at(-6)[1]; }
+  R.stale=[R.date,R.mgDate].some(x=>x&&x<d);
+  if(R.n5&&R.mg5!=null){ const b=R.n5[0]+R.n5[1]; R.read=b>0&&R.mg5<0?['法人買、融資減','good']:b<0&&R.mg5>0?['法人賣、融資增','bad']:b>0?['法人買、融資也增','warn']:b<0?['法人賣、融資也減','warn']:['沒有明顯方向','na']; }
+  return R;
+}
 function dipPanel(E){
   const D=E.dip; if(!D) return '';
   const box=(tag,tone,body)=>`<div class="bt-rule" id="dip-${E.id}"><div class="bt-rt" style="display:flex;justify-content:space-between;gap:8px"><span>閘門 4 附加｜急跌承接分析</span><span class="st ${tone}">${tag}</span></div>${body}</div>`;
@@ -1613,12 +1632,24 @@ function dipPanel(E){
   const qty=(buy,stop)=>{ const sh=Math.floor(Math.min(cfg.capital,loss/(1-stop/buy)*DP.mult)/buy); return sh>=1000?Math.floor(sh/1000)+' 張':nf(sh,0)+' 股'; };
   const row=(t,src,buy,stop)=>{ const r=1-stop/buy, far=r>DP.stopMax; return `<tr><td><b class="num">${t}</b><div class="cap" style="margin:0">${src}</div></td><td class="r num">${pct(buy/close-1)}</td><td class="r num">${nf(stop)}<div class="cap" style="margin:0">−${(r*100).toFixed(1)}%${far?'，過遠':''}</div></td><td class="r">${far?'—':qty(buy,stop)}</td></tr>`; };
   const zs=D.zones.slice(0,3).map(z=>{ const buy=Math.min(z.hi,close); return row(z.hi/z.lo-1<.002?nf(z.hi):nf(z.lo)+'～'+nf(z.hi),z.src.slice(0,3).map(esc).join('、')+(z.n>3?` 等 ${z.n} 項`:''),buy,Math.min(z.lo,buy)*(1-DP.zbuf)); }).join('');
+  const M=mktDir(taiex(),E.date), K=dipChip(E.id,E.date,D.lowD), sg=v=>v==null?'—':(v>0?'+':'')+nf(v,0);
+  const mkt=M?`<div class="bt-it"><span class="st ${M.k==='偏多'?'good':M.k==='偏空'?'bad':'warn'}">${M.k}</span><div><b>大盤方向</b><small>加權指數 ${nf(M.c,0)}，${M.c>M.m20?'高於':'低於'} MA20（${nf(M.m20,0)}，${M.up?'上彎':'下彎'}）、${M.c>M.m60?'高於':'低於'} MA60（${nf(M.m60,0)}）。近兩年驗證（50 檔、1,256 筆）：偏多時承接平均 +0.3%，偏空 +0.7%，大盤方向沒有篩選效果，只供控制部位參考。</small></div></div>`
+    :'<div class="bt-it"><span class="st na">不足</span><div><b>大盤方向</b><small>缺少當日加權指數資料，請先更新行情。</small></div></div>';
+  const chip=`<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>主力進出參考</b>${K.read?`<span class="st ${K.read[1]}">${K.read[0]}</span>`:''}</div>
+    ${K.n5?`<div class="tbl-wrap" style="margin-top:4px"><table class="mini-t"><thead><tr><th>買賣超（張）</th><th class="r">外資</th><th class="r">投信</th><th class="r">自營</th></tr></thead><tbody>
+      <tr><td>近 5 日</td>${K.n5.map(v=>`<td class="r num">${sg(v)}</td>`).join('')}</tr>
+      <tr><td>低點日（${D.lowD.slice(5)}）起</td>${K.nl?K.nl.map(v=>`<td class="r num">${sg(v)}</td>`).join(''):'<td class="r" colspan="3">法人資料未到該日</td>'}</tr></tbody></table></div>
+      <p class="cap" style="margin:4px 0 0">外資加投信近 5 日占成交量 ${K.share==null?'—':pct(K.share)}。${K.mg5!=null?`融資餘額 ${nf(K.mg,0)} 張，5 日 ${sg(K.mg5)} 張（${pct(K.mgp)}）。`:''}資料日：法人 ${K.date}${K.mgDate?`、融資 ${K.mgDate}`:''}。</p>`:'<p class="cap" style="margin:4px 0 0">尚無此股的法人資料。</p>'}
+    ${K.stale||!K.n5?`<p class="cap" style="margin:4px 0 0;color:var(--warn)">${K.n5?`資料未到判讀日 ${E.date}，`:''}請到「法人動態」頁籤按「更新法人資料」。</p>`:''}
+    <p class="cap" style="margin:4px 0 0">三大法人與融資不等於券商分點主力。分點買賣超請看 <a href="${K.url}" target="_blank" rel="noopener noreferrer">Yahoo 股市主力進出 ↗</a>。僅供參考，不計入訊號數，也不影響閘門判定。近兩年驗證：外資加投信近 5 日買超時承接平均 +1.4%，賣超時 +0.3%，三個期間方向一致，但差距在統計上還不顯著。</p></div>`;
   return box(`${D.state}　${D.n}/5`,D.state==='仍在探底'?'bad':D.turn?'good':'warn',`
     <p class="cap" style="margin:6px 0 4px">距 60 日高點 ${pct(D.dd)}；近 10 日低點 ${nf(D.low)}（${D.lowD}）。${D.base?`已 ${D.days} 個交易日未再破低。`:'低點剛出現或收盤仍貼近低點，尚未止跌。'}</p>
+    ${mkt}
     ${D.sig.map(([l,ok,t])=>`<div class="bt-it"><span class="st ${ok?'good':'warn'}">${ok?'出現':'尚未'}</span><div><b>${l}</b><small>${t}</small></div></div>`).join('')}
     <div class="tbl-wrap" style="margin-top:8px"><table class="mini-t"><thead><tr><th>承接觀察價</th><th class="r">距現價</th><th class="r">停損（收盤跌破）</th><th class="r">部位上限</th></tr></thead><tbody>
       ${row('現價 '+nf(close),'停損設在近 10 日低點下方 2%',close,D.stop)}${zs}</tbody></table></div>
     <p class="cap" style="margin:6px 0 0">${D.maxBuy<close?`以近 10 日低點為停損時，買價高於 ${nf(D.maxBuy)} 停損距離就超過 10%，不宜追價。`:''}${D.tgt?`上方第一壓力 ${nf(D.tgt[0])}（${D.tgt[1]}，${pct(D.tgt[0]/close-1)}）。`:''}部位上限依單筆最大損失 ${nf(loss,0)} 元計算，再打對折。</p>
+    ${chip}
     <div class="banner warn" style="margin:8px 0 0"><b>不是買進訊號</b>　以 51 檔、2025/1～2026/12 驗證，反轉訊號與支撐價位都沒有比「不看訊號直接承接」穩定更好；2026 下半年兩種做法平均都虧損。請只用來規劃價位、停損與部位。</div>`);
 }
 function marketEnv(date, id){
