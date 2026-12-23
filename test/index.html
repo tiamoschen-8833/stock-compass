@@ -1084,7 +1084,9 @@ function groupRank(){
   const order=t=>Object.keys(S.me.groups).map(g=>({g,...calc(g,t,RK.look)})).filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
   const now=order(q), prev=order(q-RK.short).map(x=>x.g), top=Math.min(3,Math.floor(now.length/3));
   const rows=now.map((x,i)=>({...x,rk:i+1,all:S.me.groups[x.g].length,s:calc(x.g,q,RK.short).v,prev:prev.indexOf(x.g)+1||null,tone:i<top?'強':i>=now.length-top?'弱':''}));
-  const T=taiex(); return {date:dates[q],lag:dates.length-1-q,rows,tx:T[q][4]/T[q-RK.look][4]-1,tx5:T[q][4]/T[q-RK.short][4]-1,skip:Object.keys(S.me.groups).filter(g=>S.me.groups[g].length&&!now.some(x=>x.g===g)),
+  const mem=g=>S.me.groups[g].map(id=>{ const c=at(id,q), r=n=>{ const b=at(id,q-n); return c!=null&&b?c/b-1:null; }, fresh=last(id)>=dates[q];
+    return {id,last:last(id),px:fresh?rkPxOf(id).find(x=>x[0]===dates[q])?.[4]??null:null,v:fresh?r(RK.look):null,s:fresh?r(RK.short):null}; }).sort((a,b)=>(b.v??-9)-(a.v??-9));
+  const T=taiex(); return {mem,date:dates[q],lag:dates.length-1-q,rows,tx:T[q][4]/T[q-RK.look][4]-1,tx5:T[q][4]/T[q-RK.short][4]-1,skip:Object.keys(S.me.groups).filter(g=>S.me.groups[g].length&&!now.some(x=>x.g===g)),
     old:dates.length-1-q>RK.maxLag,need:ids.filter(id=>last(id)<dates.at(-1)).length};
 }
 function rkTag(R,id){
@@ -1098,10 +1100,16 @@ function rankPanel(R){
   const mv=x=>!x.prev?'—':x.prev===x.rk?'持平':x.prev>x.rk?`↑ ${x.prev-x.rk}`:`↓ ${x.rk-x.prev}`;
   return `<div class="panel" style="margin-bottom:14px" id="rank-panel"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><div><b>族群強弱排名</b> <span class="cap">近 ${RK.look} 個交易日・資料日 ${R.date}${R.lag?`（落後 ${R.lag} 個交易日）`:''}</span></div>${btn}</div>
     ${R.old||!R.rows.length?`<p class="cap" style="margin:8px 0 0">族群成員的行情${R.old?`停在 ${R.date}，資料過期`:'不足'}，不顯示排名。請按「更新族群行情」。</p>`:`<div class="tbl-wrap" style="margin-top:8px"><table class="mini-t"><thead><tr><th>名次</th><th style="text-align:left">族群</th><th class="r">近 20 日</th><th class="r">近 5 日</th><th class="r">較 5 日前</th><th class="r">檔數</th></tr></thead><tbody>
-      ${R.rows.map(x=>`<tr><td class="num">${x.rk}${x.tone?` <span class="st ${x.tone==='強'?'good':'bad'}">${x.tone}</span>`:''}</td><td style="text-align:left">${esc(x.g)}</td><td class="r num ${cls(x.v)}">${pct(x.v)}</td><td class="r num ${cls(x.s)}">${x.s==null?'—':pct(x.s)}</td><td class="r num">${mv(x)}</td><td class="r num">${x.n}/${x.all}</td></tr>`).join('')}
+      ${R.rows.map(x=>`<tr data-act="rkOpen" data-g="${esc(x.g)}" style="cursor:pointer"><td class="num">${x.rk}${x.tone?` <span class="st ${x.tone==='強'?'good':'bad'}">${x.tone}</span>`:''}</td><td style="text-align:left"><button data-act="rkOpen" data-g="${esc(x.g)}" aria-expanded="${S.rkOpen===x.g}" style="all:unset;cursor:pointer">${S.rkOpen===x.g?'▾':'▸'} ${esc(x.g)}</button></td><td class="r num ${cls(x.v)}">${pct(x.v)}</td><td class="r num ${cls(x.s)}">${x.s==null?'—':pct(x.s)}</td><td class="r num">${mv(x)}</td><td class="r num">${x.n}/${x.all}</td></tr>${S.rkOpen===x.g?rankMembers(R,x.g):''}`).join('')}
       <tr><td></td><td style="text-align:left;color:var(--muted)">加權指數</td><td class="r num ${cls(R.tx)}">${pct(R.tx)}</td><td class="r num ${cls(R.tx5)}">${pct(R.tx5)}</td><td></td><td></td></tr></tbody></table></div>`}
     ${!R.old&&R.skip.length?`<p class="cap" style="margin:6px 0 0">行情不足、未列入：${R.skip.map(esc).join('、')}。</p>`:''}
-    <p class="cap" style="margin:6px 0 0">僅供選股參考，不影響四道閘門。2025/1～2026/12 驗證：最強 3 族群未來 20 日平均 +8.5%，最弱 3 族群 +2.5%；2026 下半年差距縮小到約 0.8 個百分點。未扣成本，且族群名單為現在版本，結果偏樂觀。排名在前不代表適合追價。</p></div>`;
+    <p class="cap" style="margin:6px 0 0">點族群名稱可展開成員個股。僅供選股參考，不影響四道閘門。2025/1～2026/12 驗證：最強 3 族群未來 20 日平均 +8.5%，最弱 3 族群 +2.5%；2026 下半年差距縮小到約 0.8 個百分點。未扣成本，且族群名單為現在版本，結果偏樂觀。排名在前不代表適合追價。</p></div>`;
+}
+/* 點擊族群展開的成員列；有公司資料者可點進訊號分析 */
+function rankMembers(R,g){
+  return R.mem(g).map(m=>{ const nm=`${esc(nameOf(m.id))} <span style="color:var(--muted)">${m.id}</span>`, w=S.me.watch.includes(m.id)?' <span class="tg">追蹤中</span>':'';
+    return `<tr style="background:var(--sunk)"><td></td><td style="text-align:left;padding-left:22px">${co(m.id)?`<button data-act="sgOpen" data-id="${m.id}" title="查看訊號分析" style="all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px">${nm}</button>`:nm}${w}</td>
+      ${m.v==null?`<td class="r cap" colspan="4">${m.last?`行情停在 ${m.last}，未列入計算`:'尚無行情，未列入計算'}</td>`:`<td class="r num ${cls(m.v)}">${pct(m.v)}</td><td class="r num ${cls(m.s)}">${m.s==null?'—':pct(m.s)}</td><td class="r num" colspan="2">${m.px!=null?'收盤 '+nf(m.px):'—'}</td>`}</tr>`; }).join('');
 }
 async function updateRank(){
   if(S.busy) return; const end=taiex().at(-1)?.[0]||'', ids=rkIds().filter(id=>(rkPxOf(id).at(-1)?.[0]||'')<end); if(!ids.length) return;
@@ -2361,7 +2369,7 @@ const A={
       if(r.length){ const m=new Map((S.instMkt?.rows||[]).map(x=>[x[0],x])); for(const x of instMktSplit(r)) m.set(x[0],x); S.instMkt={rows:[...m.values()].sort((a,b)=>a[0]<b[0]?-1:1).slice(-260), upd:Date.now()}; try{ LS.setItem('compass-instmkt',JSON.stringify(S.instMkt)); }catch(e){} } }
     catch(e){ toast('大盤法人資料：'+hostError(e),7000); }
     S.busy=null; await runUpdate([id],'更新 '+nameOf(id)); },
-  updRank:()=>updateRank(),
+  updRank:()=>updateRank(), rkOpen:d=>{ S.rkOpen=S.rkOpen===d.g?null:d.g; render(true); },
   updWatch:()=>runUpdate(S.me.watch.filter(id=>S.me.companies.includes(id)),'更新追蹤個股'),
   btJump:d=>{ document.getElementById('bt-'+d.id)?.scrollIntoView({behavior:'smooth',block:'start'}); },
   etfFav:d=>{const f=S.me.etfFav,i=f.indexOf(d.id); i<0?f.push(d.id):f.splice(i,1); persist(); render();},
