@@ -992,9 +992,11 @@ async function autoPrices(){
   autoPrices.tried=true;
   const ids=done?[]:S.me.watch.filter(id=>S.me.companies.includes(id)&&co(id));   // 本時段已更新過時，只補大盤與法人
   pxRunning=true; let n=0, fail=null, mk=false;
-  const start=dstr(new Date(Date.now()-14*864e5));
+  // 補抓起點：平常抓近 14 天；若最後一筆更早，或近 200 天內有空洞（相鄰交易日相隔超過 13 天），就從空洞前一天補起
+  const from=px=>{ const d14=dstr(new Date(Date.now()-14*864e5)), d200=dstr(new Date(Date.now()-200*864e5)); let s=d14; const D=(px||[]).map(x=>x[0]).filter(d=>d>=d200); if(!D.length) return d200;
+    if(D.at(-1)<s) s=D.at(-1); for(let t=1;t<D.length;t++) if((new Date(D[t])-new Date(D[t-1]))/864e5>13){ if(D[t-1]<s) s=D[t-1]; break; } return s; };
   try{ // 大盤（加權指數）1 次查詢
-    const rows=(await bget(`dataset=TaiwanStockPrice&data_id=TAIEX&start_date=${dstr(new Date(Date.now()-(taiex().length<130?200:14)*864e5))}`)).filter(x=>x.date&&x.close!=null).map(x=>[x.date,x.open,x.max,x.min,x.close,Math.round(x.Trading_money/1e8)]);
+    const rows=(await bget(`dataset=TaiwanStockPrice&data_id=TAIEX&start_date=${taiex().length<130?dstr(new Date(Date.now()-200*864e5)):from(taiex())}`)).filter(x=>x.date&&x.close!=null).map(x=>[x.date,x.open,x.max,x.min,x.close,Math.round(x.Trading_money/1e8)]);
     if(rows.length){ const m=new Map(taiex().map(r=>[r[0],r])); for(const r of rows) m.set(r[0],r);
       S.market={...(S.market||{etf:DATA.etf}), taiex:[...m.values()].sort((a,b)=>a[0]<b[0]?-1:1).slice(-260), upd:Date.now()}; mk=true;
       if(S.db){ try{ await S.db.doc('cache/market').set(S.market);}catch(e){} } else { try{ LS.setItem('compass-market',JSON.stringify(S.market)); }catch(e){} } }
@@ -1006,7 +1008,7 @@ async function autoPrices(){
   }catch(e){ fail=e; }
   for(const id of fail?[]:ids){
     try{
-      const rows=(await bget(`dataset=TaiwanStockPrice&data_id=${id}&start_date=${start}`)).filter(x=>x.date&&x.close!=null).map(x=>[x.date,x.open,x.max,x.min,x.close,Math.round(x.Trading_Volume/1000)]);
+      const rows=(await bget(`dataset=TaiwanStockPrice&data_id=${id}&start_date=${from(co(id).px)}`)).filter(x=>x.date&&x.close!=null).map(x=>[x.date,x.open,x.max,x.min,x.close,Math.round(x.Trading_Volume/1000)]);
       if(!rows.length) continue;
       const c=JSON.parse(JSON.stringify(co(id))), m=new Map(c.px.map(r=>[r[0],r]));
       const before=c.px.at(-1)?.[0]; for(const r of rows) m.set(r[0],r);
@@ -1085,7 +1087,7 @@ function viewWatch(){
     return `<div class="cardc wc${T?' held':''}" data-act="sgOpen" data-id="${id}" role="button" tabindex="0" aria-label="查看 ${esc(nameOf(id))} 訊號分析">
     <div class="row"><div><b style="font-size:17px">${esc(nameOf(id))}</b> <span class="num" style="color:var(--muted)">${id}</span>${T?' <span class="held-tag">持有</span>':''}</div>${ringMini(M.score)}</div>
     <div class="row"><span class="num" style="font-size:22px;font-weight:600">${nf(M.price,2)}</span><span class="num ${cls(M.chg)}">${pct(M.chg,true,2)}</span></div>
-    <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${E?sgBadge(E.status):''}${E?[1,2,3,4].map(g=>`<span class="tg" style="${E.gates[g]?.pass?'border-color:var(--good);color:var(--good)':''}">閘門${g} ${E.gates[g]?.pass?'✓':Object.values(E.gates[g]?.items||{}).filter(x=>x.s==='ok').length+'/'+Object.keys(E.gates[g]?.items||{}).length}</span>`).join(''):''}</div>
+    <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${E?sgBadge(E.status):''}${E?.dip?.active?`<span class="tg" title="閘門 4 附加：急跌承接分析">急跌｜${E.dip.state} ${E.dip.n}/5</span>`:''}${E?[1,2,3,4].map(g=>`<span class="tg" style="${E.gates[g]?.pass?'border-color:var(--good);color:var(--good)':''}">閘門${g} ${E.gates[g]?.pass?'✓':Object.values(E.gates[g]?.items||{}).filter(x=>x.s==='ok').length+'/'+Object.keys(E.gates[g]?.items||{}).length}</span>`).join(''):''}</div>
     ${T?`<div class="held-box"><div><span>持有 <b>${trQty(T.sh)}</b>・成本 <b class="num">${nf(T.avg)}</b></span><b class="num ${cls(M.price/T.avg-1)}">${pct(M.price/T.avg-1,true,1)}</b></div>${O?.v?`<div class="held-v ${O.v[0]}">${O.v[1]}</div>`:''}</div>`:''}
     <div class="mini"><div>營收年增<b class="${cls(M.revYoY)}">${pct(M.revYoY)}</b></div><div>本益比<b>${M.peLoss?'虧損':nf(M.pe,1)+'×'}</b></div><div>報酬風險比<b>${E?.rr!=null?E.rr.toFixed(2)+' : 1':'—'}</b></div></div>
     <div class="row"><span style="font-size:13px;color:var(--accent);font-weight:500">查看訊號分析 →</span><span style="display:flex;gap:6px"><button class="btn sm" data-act="open" data-id="${id}">財報</button><button class="btn sm" data-act="goTech" data-id="${id}">走勢</button><button class="btn sm ghost" data-act="watch" data-id="${id}">取消追蹤</button></span></div></div>`}).join('')}</div>`;
@@ -1561,7 +1563,63 @@ function signalEval(id,i0){
   else if(g2&&g3&&R.gates[4].pass) R.status='可評估進場';
   else R.status='打底待確認';
   R.rsi=RSI(cl.slice(-120));
+  R.dip=dipEval(px,i,{L:S0.L,H:S0.H??null,m60:T60.m,tx:taiex()});
   return R;
+}
+/* ---------- 閘門 4 附加：急跌承接分析（只列價位與風險，不改變四道閘門的通過判定；2025/1–2026/12 驗證未優於不看訊號承接） ---------- */
+const DP={hi:60, dd:.15, fast:20, fastDd:.10, near:10, base:1, sig:3, buf:.02, zbuf:.03, stopMax:.10, mult:.5, look:120, merge:.03};
+function dipLevels(px,i,L){   // 支撐來源：前波低點、成交密集區、MA120、這波低點
+  const s=Math.max(0,i-DP.look+1), c=px[i][4], out=[]; if(L!=null) out.push([L,'這波低點']);
+  for(let t=s+3;t<=i-3;t++){ let ok=true; for(let u=t-3;u<=t+3;u++) if(px[u][3]<px[t][3]){ ok=false; break; } if(ok) out.push([px[t][3],'前波低點 '+px[t][0].slice(5)]); }
+  let lo=Infinity,hi=-Infinity; for(let t=s;t<=i;t++){ lo=Math.min(lo,px[t][3]); hi=Math.max(hi,px[t][2]); }
+  const n=Math.max(8,Math.min(40,Math.ceil(Math.log(hi/lo)/Math.log(1.02)))), w=Math.log(hi/lo)/n||1, B=new Array(n).fill(0);
+  for(let t=s;t<=i;t++){ const p=(px[t][2]+px[t][3]+px[t][4])/3; B[Math.min(n-1,Math.max(0,Math.floor(Math.log(p/lo)/w)))]+=px[t][5]||0; }
+  const avg=B.reduce((a,b)=>a+b,0)/n; B.forEach((v,k)=>{ if(v>avg*1.3&&v>=(B[k-1]||0)&&v>=(B[k+1]||0)) out.push([lo*Math.exp((k+.5)*w),'成交密集區']); });
+  const cl=px.slice(0,i+1).map(x=>x[4]), m=MA(cl,120,i); if(m) out.push([m,'MA120']);
+  const cand=out.filter(([v])=>v<=c*1.01&&v>=c*.75).sort((a,b)=>b[0]-a[0]), Z=[];
+  for(const [v,t] of cand){ const z=Z.at(-1); if(z&&z.hi/v-1<=DP.merge){ z.lo=v; z.src.push(t); } else Z.push({hi:v,lo:v,src:[t]}); }
+  Z.forEach(z=>{ z.src=[...new Set(z.src)]; z.n=z.src.length; }); return Z;
+}
+function dipEval(px,i,ctx={}){
+  if(i<60) return null;
+  const O=x=>px[x][1],H=x=>px[x][2],Lo=x=>px[x][3],C=x=>px[x][4],V=x=>px[x][5], c=C(i), cl=px.slice(0,i+1).map(x=>x[4]);
+  const mx=(a,b)=>{ let m=-Infinity; for(let t=a;t<=b;t++) m=Math.max(m,H(t)); return m; };
+  let t0=i-DP.near+1; for(let t=t0;t<=i;t++) if(Lo(t)<=Lo(t0)) t0=t;   // 近 10 日最低點
+  const low=Lo(t0), dd=c/mx(i-DP.hi+1,i)-1, fast=low/mx(Math.max(0,t0-DP.fast+1),t0)-1;
+  const D={dd,fast,low,lowD:px[t0][0],days:i-t0,close:c,active:dd<=-DP.dd&&fast<=-DP.fastDd,sig:[]};
+  const m20=MA(cl,20,i); D.zones=dipLevels(px,i,ctx.L??low);
+  if(!D.active){ D.state='非急跌'; return D; }
+  const med=(a,b)=>{ const x=[]; for(let t=Math.max(0,a);t<=b;t++) x.push(V(t)); x.sort((p,q)=>p-q); return x[x.length>>1]||0; }, rg=t=>H(t)-Lo(t)||1e-9;
+  D.base=i-t0>=DP.base&&c>=low*1.01;
+  let k=null; for(let t=Math.max(t0,i-2);t<=i;t++){ const sh=(Math.min(O(t),C(t))-Lo(t))/rg(t), pos=(C(t)-Lo(t))/rg(t); if((sh>=.5&&pos>=.6)||(C(t)>O(t)&&C(t)>H(t-1))) k=t; }
+  D.sig.push(['止跌 K 棒',k!=null,k!=null?`${px[k][0].slice(5)} 出現長下影線或收盤吃掉前一日高點`:'近 3 日沒有長下影線或吞噬紅 K']);
+  const p3=Math.max(C(i-1),C(i-2),C(i-3)); D.sig.push(['收復近 3 日收盤高點',c>p3,`收盤 ${nf(c)}，近 3 日最高收盤 ${nf(p3)}`]);
+  const mv=med(t0-20,t0-1), cap=V(t0)>=mv*1.5&&(C(t0)-Lo(t0))/rg(t0)>=.5, dry=i>t0&&med(t0+1,i)<mv*.8;
+  D.sig.push(['賣壓竭盡',cap||dry,cap?'低點當日爆量且收在上半部':dry?'低點之後量縮至中位量 8 成以下':'低點沒有爆量收腳，之後也沒有量縮']);
+  const r=[0,1,2,3,4,5].map(u=>RSI(cl.slice(Math.max(0,cl.length-120-u),cl.length-u))); D.rsi=r[0];
+  const rm=Math.min(...r); D.sig.push(['超賣後回升',rm<35&&r[0]>=rm+5,`RSI 近 6 日最低 ${nf(rm,0)}，目前 ${nf(r[0],0)}`]);
+  const T=ctx.tx||[], q=T.findIndex(x=>x[0]===px[i][0]); let mk=null; if(q>=10){ let w=q-9; for(let t=w;t<=q;t++) if(T[t][3]<=T[w][3]) w=t; mk=w<q&&T[q][4]>=T[w][3]*1.02; }
+  D.sig.push(['大盤同步止穩',mk===true,mk==null?'大盤資料不足':mk?'加權指數已離開近 10 日低點 2% 以上':'加權指數仍在近 10 日低點附近']);
+  D.n=D.sig.filter(x=>x[1]).length; D.turn=D.base&&D.n>=DP.sig;
+  D.stop=low*(1-DP.buf); D.stopPct=1-D.stop/c; D.maxBuy=D.stop/(1-DP.stopMax);   // 高於 maxBuy，停損距離就超過 10%
+  const up=[[m20,'MA20'],[ctx.m60,'MA60'],[ctx.H,'H'],[mx(Math.max(0,t0-DP.fast+1),t0),'起跌高點']].filter(([v])=>v!=null&&v>=c*1.03).sort((a,b)=>a[0]-b[0]);
+  D.tgt=up[0]||null; D.state=!D.base?'仍在探底':D.turn?'反轉訊號成形':'低點暫穩，訊號不足'; return D;
+}
+function dipPanel(E){
+  const D=E.dip; if(!D) return '';
+  const box=(tag,tone,body)=>`<div class="bt-rule" id="dip-${E.id}"><div class="bt-rt" style="display:flex;justify-content:space-between;gap:8px"><span>閘門 4 附加｜急跌承接分析</span><span class="st ${tone}">${tag}</span></div>${body}</div>`;
+  if(!D.active) return box('非急跌','na',`<p class="cap" style="margin:6px 0 0">距 60 日高點 ${pct(D.dd)}，近期急跌段 ${pct(D.fast)}。需分別達 −${DP.dd*100}% 與 −${DP.fastDd*100}% 才啟動分析。</p>`);
+  const cfg=sgCfg(E.id), loss=cfg.capital*cfg.risk/100, close=D.close;
+  const qty=(buy,stop)=>{ const sh=Math.floor(Math.min(cfg.capital,loss/(1-stop/buy)*DP.mult)/buy); return sh>=1000?Math.floor(sh/1000)+' 張':nf(sh,0)+' 股'; };
+  const row=(t,src,buy,stop)=>{ const r=1-stop/buy, far=r>DP.stopMax; return `<tr><td><b class="num">${t}</b><div class="cap" style="margin:0">${src}</div></td><td class="r num">${pct(buy/close-1)}</td><td class="r num">${nf(stop)}<div class="cap" style="margin:0">−${(r*100).toFixed(1)}%${far?'，過遠':''}</div></td><td class="r">${far?'—':qty(buy,stop)}</td></tr>`; };
+  const zs=D.zones.slice(0,3).map(z=>{ const buy=Math.min(z.hi,close); return row(z.hi/z.lo-1<.002?nf(z.hi):nf(z.lo)+'～'+nf(z.hi),z.src.slice(0,3).map(esc).join('、')+(z.n>3?` 等 ${z.n} 項`:''),buy,Math.min(z.lo,buy)*(1-DP.zbuf)); }).join('');
+  return box(`${D.state}　${D.n}/5`,D.state==='仍在探底'?'bad':D.turn?'good':'warn',`
+    <p class="cap" style="margin:6px 0 4px">距 60 日高點 ${pct(D.dd)}；近 10 日低點 ${nf(D.low)}（${D.lowD}）。${D.base?`已 ${D.days} 個交易日未再破低。`:'低點剛出現或收盤仍貼近低點，尚未止跌。'}</p>
+    ${D.sig.map(([l,ok,t])=>`<div class="bt-it"><span class="st ${ok?'good':'warn'}">${ok?'出現':'尚未'}</span><div><b>${l}</b><small>${t}</small></div></div>`).join('')}
+    <div class="tbl-wrap" style="margin-top:8px"><table class="mini-t"><thead><tr><th>承接觀察價</th><th class="r">距現價</th><th class="r">停損（收盤跌破）</th><th class="r">部位上限</th></tr></thead><tbody>
+      ${row('現價 '+nf(close),'停損設在近 10 日低點下方 2%',close,D.stop)}${zs}</tbody></table></div>
+    <p class="cap" style="margin:6px 0 0">${D.maxBuy<close?`以近 10 日低點為停損時，買價高於 ${nf(D.maxBuy)} 停損距離就超過 10%，不宜追價。`:''}${D.tgt?`上方第一壓力 ${nf(D.tgt[0])}（${D.tgt[1]}，${pct(D.tgt[0]/close-1)}）。`:''}部位上限依單筆最大損失 ${nf(loss,0)} 元計算，再打對折。</p>
+    <div class="banner warn" style="margin:8px 0 0"><b>不是買進訊號</b>　以 51 檔、2025/1～2026/12 驗證，反轉訊號與支撐價位都沒有比「不看訊號直接承接」穩定更好；2026 下半年兩種做法平均都虧損。請只用來規劃價位、停損與部位。</div>`);
 }
 function marketEnv(date, id){
   const T=taiex(); const i=T.findIndex(x=>x[0]===date); let ok=true; const parts=[];
@@ -1814,7 +1872,7 @@ function sgCard({id,E,P}){
       <div class="mini" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px"><div>MA20<b>${E.m20!=null?nf(E.m20):'—'}</b><small>${E.ma20slope!=null?'五日 '+pct(E.ma20slope):''}</small></div><div>MA60<b>${E.t60?.m!=null?nf(E.t60.m):'—'}</b><small>${E.t60?.s!=null?'十日 '+pct(E.t60.s)+'・'+E.t60.dir:''}</small></div><div>60 日標籤<b>${E.t60?.tag||'—'}</b><small>${E.mult!=null?'部位倍率 '+E.mult*100+'%':''}</small></div><div>日線 OSC<b>${E.osc!=null?nf(E.osc,2):'—'}</b><small>${E.macdTag||''}</small></div><div>DIF／DEA<b>${E.dif!=null&&E.dea!=null?nf(E.dif,2)+'／'+nf(E.dea,2):'—'}</b><small>OSC＝DIF−DEA，不乘 2</small></div><div>量能門檻<b>${E.volNeed??'—'} 倍</b><small>報酬風險 ≥ ${E.rrNeed??'—'}</small></div></div>
       ${E.pos?`<div class="panel" style="margin-top:10px;background:var(--sunk);border:0;padding:10px 12px;font-size:13px"><b>部位試算</b><div>可承受損失 ${nf(E.loss,0)} 元，部位上限 ${nf(E.pos,0)} 元（已乘 60 日部位倍率 ${E.mult*100}%）</div><div>首次 50%：約 ${half}（收盤突破 H ${E.H?nf(E.H):''} 且量 ≥ ${E.volNeed??1.3} 倍）</div><div>加碼 50%：約 ${half}（1–5 日內回測 H 守住）</div></div>`:''}
       <p class="cap" style="margin:8px 0 0">RSI 14：${nf(E.rsi,1)}（僅輔助觀察，不作為見底依據）</p></div>
-    <div>${SG_GATES.map(([g,t,ks])=>`<div class="bt-rule"><div class="bt-rt" style="display:flex;justify-content:space-between"><span>${t}</span>${E.gates[g]?.pass?'<span class="st good">通過</span>':'<span class="st na">未通過</span>'}</div>${ks.map(([k,l])=>{const x=E.gates[g]?.items?.[k]||{s:'na',d:'—'}; return `<div class="bt-it"><span class="st ${x.s==='ok'?'good':x.s==='no'?'warn':'na'}">${ST3[x.s]}</span><div><b>${l}</b><small>${x.d}</small></div></div>`}).join('')}</div>`).join('')}</div></div>
+    <div>${SG_GATES.map(([g,t,ks])=>`<div class="bt-rule"><div class="bt-rt" style="display:flex;justify-content:space-between"><span>${t}</span>${E.gates[g]?.pass?'<span class="st good">通過</span>':'<span class="st na">未通過</span>'}</div>${ks.map(([k,l])=>{const x=E.gates[g]?.items?.[k]||{s:'na',d:'—'}; return `<div class="bt-it"><span class="st ${x.s==='ok'?'good':x.s==='no'?'warn':'na'}">${ST3[x.s]}</span><div><b>${l}</b><small>${x.d}</small></div></div>`}).join('')}</div>`).join('')}${dipPanel(E)}</div></div>
     ${E.alerts.length?`<div style="margin-top:10px">${E.alerts.map(([t,m])=>`<div class="banner ${t==='bad'?'warn':''}" style="margin:6px 0 0">⚠ ${m}</div>`).join('')}</div>`:''}
     <div class="bt-foot"><div><b>與前一交易日差異</b>${diffs.length?diffs.map(d=>`<div>• ${d}</div>`).join(''):'<div>• 各項判定與前一交易日相同</div>'}</div>
       <div><b>仍欠缺的條件</b><div>${SG_GATES.flatMap(([g,t,ks])=>ks.filter(([k])=>E.gates[g]?.items?.[k]?.s!=='ok').map(([k,l])=>`${g}-${l}`)).join('、')||'四道閘門皆已通過'}</div></div>
