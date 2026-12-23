@@ -986,14 +986,15 @@ async function autoPrices(){
   const t=tpeNow(), today=t.toISOString().slice(0,10), slot=today+(t.getUTCHours()>=16?'-pm':'-am');
   let last=''; try{ last=LS.getItem('compass-pxslot2')||''; }catch(e){}
   const tx=taiex(), instLast=S.instMkt?.rows?.at(-1)?.[0]||'', stale=!autoPrices.tried&&(instLast<(tx.at(-1)?.[0]||'')||(S.instMkt?.rows?.length||0)<100);
-  const done=last===slot||(last===today+'-pm'&&slot.endsWith('-am'));
+  // 補抓起點：平常抓近 14 天；若最後一筆更早，或近 200 天內有空洞（相鄰交易日相隔超過 13 天），就從空洞前一天補起
+  const from=px=>{ const d14=dstr(new Date(Date.now()-14*864e5)), d200=dstr(new Date(Date.now()-200*864e5)); let s=d14; const D=(px||[]).map(x=>x[0]).filter(d=>d>=d200); if(!D.length) return d200;
+    if(D.at(-1)<s) s=D.at(-1); for(let t=1;t<D.length;t++) if((new Date(D[t])-new Date(D[t-1]))/864e5>13){ if(D[t-1]<s) s=D[t-1]; break; } return s; };
+  const hole=!autoPrices.tried&&tx.length>0&&from(tx)<dstr(new Date(Date.now()-14*864e5));   // 大盤有空洞或太久沒更新：不受時段限制，開頁時立即補一次
+  const done=!hole&&(last===slot||(last===today+'-pm'&&slot.endsWith('-am')));
   if(!stale&&done) return;
   autoPrices.tried=true;
   const ids=done?[]:S.me.watch.filter(id=>S.me.companies.includes(id)&&co(id));   // 本時段已更新過時，只補大盤與法人
   pxRunning=true; let n=0, fail=null, mk=false;
-  // 補抓起點：平常抓近 14 天；若最後一筆更早，或近 200 天內有空洞（相鄰交易日相隔超過 13 天），就從空洞前一天補起
-  const from=px=>{ const d14=dstr(new Date(Date.now()-14*864e5)), d200=dstr(new Date(Date.now()-200*864e5)); let s=d14; const D=(px||[]).map(x=>x[0]).filter(d=>d>=d200); if(!D.length) return d200;
-    if(D.at(-1)<s) s=D.at(-1); for(let t=1;t<D.length;t++) if((new Date(D[t])-new Date(D[t-1]))/864e5>13){ if(D[t-1]<s) s=D[t-1]; break; } return s; };
   try{ // 大盤（加權指數）1 次查詢
     const rows=(await bget(`dataset=TaiwanStockPrice&data_id=TAIEX&start_date=${taiex().length<130?dstr(new Date(Date.now()-200*864e5)):from(taiex())}`)).filter(x=>x.date&&x.close!=null).map(x=>[x.date,x.open,x.max,x.min,x.close,Math.round(x.Trading_money/1e8)]);
     if(rows.length){ const m=new Map(taiex().map(r=>[r[0],r])); for(const r of rows) m.set(r[0],r);
