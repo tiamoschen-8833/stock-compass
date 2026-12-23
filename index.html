@@ -1075,7 +1075,7 @@ const rkPxOf=id=>{ const a=co(id)?.px||[], b=S.rkPx?.[id]||[]; return (b.at(-1)?
 const rkIds=()=>[...new Set(Object.values(S.me.groups).flat())];
 function groupRank(){
   const dates=taiex().map(x=>x[0]), ids=rkIds(); if(dates.length<RK.look+RK.short+2||!ids.length) return null;
-  const M=new Map(ids.map(id=>[id,new Map(adjPx(rkPxOf(id)).map(x=>[x[0],x[4]]))])), last=id=>rkPxOf(id).at(-1)?.[0]||'';
+  const M=new Map(ids.map(id=>[id,new Map(adjPx(rkPxOf(id).filter(x=>x[1]>0&&x[4]>0)).map(x=>[x[0],x[4]]))])), last=id=>rkPxOf(id).at(-1)?.[0]||'';
   let q=dates.length-1; while(q>RK.look+RK.short&&ids.filter(id=>last(id)>=dates[q]).length<ids.length*.8) q--;   // 八成成員都有行情的最近一天
   const at=(id,t)=>{ const m=M.get(id); for(let k=t;k>=Math.max(0,t-5);k--) if(m.has(dates[k])) return m.get(dates[k]); return null; };
   const calc=(g,t,n)=>{ const use=S.me.groups[g].filter(id=>last(id)>=dates[t]&&Array.from({length:n+1},(_,k)=>at(id,t-k)).every(v=>v!=null)); if(use.length<2||use.length<S.me.groups[g].length*RK.minCov) return {v:null,n:use.length};
@@ -1634,6 +1634,7 @@ function dipLevels(px,i,L){   // 支撐來源：前波低點、成交密集區�
 }
 function dipEval(px,i,ctx={}){
   if(i<60) return null;
+  for(let t=Math.max(0,i-DP.look-5);t<=i;t++) for(let k=1;k<5;k++) if(!(px[t][k]>0&&px[t][k]<Infinity)) return null;   // 有價格為 0 或缺漏的交易日（例如暫停交易），不分析
   const O=x=>px[x][1],H=x=>px[x][2],Lo=x=>px[x][3],C=x=>px[x][4],V=x=>px[x][5], c=C(i), cl=px.slice(0,i+1).map(x=>x[4]);
   const mx=(a,b)=>{ let m=-Infinity; for(let t=a;t<=b;t++) m=Math.max(m,H(t)); return m; };
   let t0=i-DP.near+1; for(let t=t0;t<=i;t++) if(Lo(t)<=Lo(t0)) t0=t;   // 近 10 日最低點
@@ -1678,7 +1679,7 @@ function dipChip(id,d,lowD){
   return R;
 }
 function dipPanel(E){
-  const D=E.dip; if(!D) return '';
+  const D=E.dip; if(!D) return E.i>=60?`<div class="bt-rule"><div class="bt-rt">閘門 4 附加｜急跌承接分析</div><p class="cap" style="margin:6px 0 0">近期行情有價格為 0 或缺漏的交易日，暫不分析。</p></div>`:'';
   const box=(tag,tone,body)=>`<div class="bt-rule" id="dip-${E.id}"><div class="bt-rt" style="display:flex;justify-content:space-between;gap:8px"><span>閘門 4 附加｜急跌承接分析</span><span class="st ${tone}">${tag}</span></div>${body}</div>`;
   if(!D.active) return box('非急跌','na',`<p class="cap" style="margin:6px 0 0">距 60 日高點 ${pct(D.dd)}，近期急跌段 ${pct(D.fast)}。需分別達 −${DP.dd*100}% 與 −${DP.fastDd*100}% 才啟動分析。</p>`);
   const cfg=sgCfg(E.id), loss=cfg.capital*cfg.risk/100, close=D.close;
