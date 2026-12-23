@@ -1620,7 +1620,8 @@ function dipChip(id,d,lowD){
   if(inst.length>=5){ const w=inst.slice(-5), low=inst.filter(r=>r[0]>=lowD), S=(a,k)=>a.reduce((t,r)=>t+(r[k]||0),0), v=w.reduce((t,r)=>t+(vol.get(r[0])||0),0);
     R.date=inst.at(-1)[0]; R.n5=[1,2,3].map(k=>S(w,k)); R.nl=low.length?[1,2,3].map(k=>S(low,k)):null; R.share=v?(R.n5[0]+R.n5[1])/v:null; }
   if(mg.length>5&&mg.at(-6)[1]){ R.mgDate=mg.at(-1)[0]; R.mg=mg.at(-1)[1]; R.mg5=mg.at(-1)[1]-mg.at(-6)[1]; R.mgp=R.mg5/mg.at(-6)[1]; }
-  R.stale=[R.date,R.mgDate].some(x=>x&&x<d);
+  const lag=x=>x?px.filter(r=>r[0]>x&&r[0]<=d).length:0;   // 落後幾個交易日；超過 2 日就不顯示數字，避免用舊資料判讀
+  R.lag=Math.max(lag(R.date),lag(R.mgDate)); R.stale=R.lag>0; R.old=R.lag>2; if(R.old) return R;
   if(R.n5&&R.mg5!=null){ const b=R.n5[0]+R.n5[1]; R.read=b>0&&R.mg5<0?['法人買、融資減','good']:b<0&&R.mg5>0?['法人賣、融資增','bad']:b>0?['法人買、融資也增','warn']:b<0?['法人賣、融資也減','warn']:['沒有明顯方向','na']; }
   return R;
 }
@@ -1635,12 +1636,12 @@ function dipPanel(E){
   const M=mktDir(taiex(),E.date), K=dipChip(E.id,E.date,D.lowD), sg=v=>v==null?'—':(v>0?'+':'')+nf(v,0);
   const mkt=M?`<div class="bt-it"><span class="st ${M.k==='偏多'?'good':M.k==='偏空'?'bad':'warn'}">${M.k}</span><div><b>大盤方向</b><small>加權指數 ${nf(M.c,0)}，${M.c>M.m20?'高於':'低於'} MA20（${nf(M.m20,0)}，${M.up?'上彎':'下彎'}）、${M.c>M.m60?'高於':'低於'} MA60（${nf(M.m60,0)}）。近兩年驗證（50 檔、1,256 筆）：偏多時承接平均 +0.3%，偏空 +0.7%，大盤方向沒有篩選效果，只供控制部位參考。</small></div></div>`
     :'<div class="bt-it"><span class="st na">不足</span><div><b>大盤方向</b><small>缺少當日加權指數資料，請先更新行情。</small></div></div>';
-  const chip=`<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>主力進出參考</b>${K.read?`<span class="st ${K.read[1]}">${K.read[0]}</span>`:''}</div>
-    ${K.n5?`<div class="tbl-wrap" style="margin-top:4px"><table class="mini-t"><thead><tr><th>買賣超（張）</th><th class="r">外資</th><th class="r">投信</th><th class="r">自營</th></tr></thead><tbody>
+  const chip=`<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>主力進出參考</b>${K.old?'<span class="st na">資料過期</span>':K.read?`<span class="st ${K.read[1]}">${K.read[0]}</span>`:''}</div>
+    ${K.old?`<p class="cap" style="margin:4px 0 0">法人與融資資料停在 ${[K.date,K.mgDate].filter(Boolean).sort()[0]}，落後 ${K.lag} 個交易日，不顯示判讀。</p>`:K.n5?`<div class="tbl-wrap" style="margin-top:4px"><table class="mini-t"><thead><tr><th>買賣超（張）</th><th class="r">外資</th><th class="r">投信</th><th class="r">自營</th></tr></thead><tbody>
       <tr><td>近 5 日</td>${K.n5.map(v=>`<td class="r num">${sg(v)}</td>`).join('')}</tr>
       <tr><td>低點日（${D.lowD.slice(5)}）起</td>${K.nl?K.nl.map(v=>`<td class="r num">${sg(v)}</td>`).join(''):'<td class="r" colspan="3">法人資料未到該日</td>'}</tr></tbody></table></div>
       <p class="cap" style="margin:4px 0 0">外資加投信近 5 日占成交量 ${K.share==null?'—':pct(K.share)}。${K.mg5!=null?`融資餘額 ${nf(K.mg,0)} 張，5 日 ${sg(K.mg5)} 張（${pct(K.mgp)}）。`:''}資料日：法人 ${K.date}${K.mgDate?`、融資 ${K.mgDate}`:''}。</p>`:'<p class="cap" style="margin:4px 0 0">尚無此股的法人資料。</p>'}
-    ${K.stale||!K.n5?`<p class="cap" style="margin:4px 0 0;color:var(--warn)">${K.n5?`資料未到判讀日 ${E.date}，`:''}請到「法人動態」頁籤按「更新法人資料」。</p>`:''}
+    ${K.stale||!K.n5?`<p class="cap" style="margin:4px 0 0;color:var(--warn)">${K.n5&&!K.old?`資料未到判讀日 ${E.date}。`:''}<button class="btn sm" data-act="updInst" ${S.busy?'disabled':''}>更新法人資料</button></p>`:''}
     <p class="cap" style="margin:4px 0 0">三大法人與融資不等於券商分點主力。分點買賣超請看 <a href="${K.url}" target="_blank" rel="noopener noreferrer">Yahoo 股市主力進出 ↗</a>。僅供參考，不計入訊號數，也不影響閘門判定。近兩年驗證：外資加投信近 5 日買超時承接平均 +1.4%，賣超時 +0.3%，三個期間方向一致，但差距在統計上還不顯著。</p></div>`;
   return box(`${D.state}　${D.n}/5`,D.state==='仍在探底'?'bad':D.turn?'good':'warn',`
     <p class="cap" style="margin:6px 0 4px">距 60 日高點 ${pct(D.dd)}；近 10 日低點 ${nf(D.low)}（${D.lowD}）。${D.base?`已 ${D.days} 個交易日未再破低。`:'低點剛出現或收盤仍貼近低點，尚未止跌。'}</p>
