@@ -1743,11 +1743,13 @@ const TRGH={repo:'stock-compass-data',path:ENV==='test'?'trades-test.json':'trad
 const trJ=(k,d)=>{ try{ return JSON.parse(LS.getItem(k)||'null')||d; }catch(e){ return d; } };
 const trPut=(k,v)=>{ try{ LS.setItem(k,JSON.stringify(v)); return true; }catch(e){ return false; } };
 const trCount=t=>Object.values(t||{}).reduce((a,x)=>a+x.length,0);
-// 整理成固定順序，並略過格式不正確的項目
+const trTidOk=x=>typeof x==='string'&&/^[^\s"'<>&]{1,80}$/.test(x);   // 含匯入紀錄的編號，例如 gs-2026-12-22-2313-B-50.5-1-1
+// 整理成固定順序；格式無法辨識的項目會少掉，由 trSafe 擋下，不會因此遺失
+function trSafe(raw,c,who){ const n=Object.values(raw||{}).reduce((a,x)=>a+(Array.isArray(x)?x.length:1),0)-trCount(c.trades); if(n) throw new Error(`${who}有 ${n} 筆交易紀錄格式無法辨識，已停止同步，未更動任何紀錄`); return c; }
 function trClean(d){
   const trades={}, stops={}, T=d?.trades||{}, P=d?.stops||{};
   for(const id of Object.keys(T).sort()){ if(!/^[0-9A-Z]{4,6}$/.test(id)||!Array.isArray(T[id])) continue; const m=new Map();
-    for(const t of T[id]) if(t&&/^[0-9a-z]{4,40}$/i.test(t.tid||'')&&/^\d{4}-\d{2}-\d{2}$/.test(t.d)&&+t.px>0&&+t.sh>0) m.set(t.tid,{tid:t.tid,d:t.d,side:t.side==='S'?'S':'B',px:+t.px,sh:Math.round(+t.sh),n:String(t.n||'').slice(0,60),ts:+t.ts||0});
+    for(const t of T[id]) if(t&&trTidOk(t.tid)&&/^\d{4}-\d{2}-\d{2}$/.test(t.d)&&+t.px>0&&+t.sh>0) m.set(t.tid,{tid:t.tid,d:t.d,side:t.side==='S'?'S':'B',px:+t.px,sh:Math.round(+t.sh),n:String(t.n||'').slice(0,60),ts:+t.ts||0});
     if(m.size) trades[id]=[...m.values()].sort((a,b)=>a.ts-b.ts||(a.tid<b.tid?-1:1)); }
   for(const id of Object.keys(P).sort()) if(/^[0-9A-Z]{4,6}$/.test(id)&&+P[id]>0) stops[id]=+P[id];
   return {trades,stops};
@@ -1789,7 +1791,7 @@ async function trRun(tell){
   try{
     for(let n=0;;n++){
       if(n===4) throw new Error('其他裝置同時在更新，請稍後再試');
-      const {sha,data}=await trGet(), local=trLocal(), remote=trClean(data);
+      const {sha,data}=await trGet(), local=trSafe(trLoad(),trLocal(),'這台裝置'), remote=trSafe(data?.trades,trClean(data),'雲端');
       // 雲端沒有檔案，或本機紀錄被清空／讀不到時，不沿用舊基準，避免誤判成「使用者刪除」
       let raw=null; try{ raw=JSON.parse(LS.getItem('compass-trades')); }catch(e){}
       const base=data&&raw?trJ('compass-trbase',null):null, out=trMerge(base,local,remote), twins=base?0:trTwins(local,remote);
