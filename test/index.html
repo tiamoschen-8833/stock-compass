@@ -1058,14 +1058,15 @@ function fmModal(){
 }
 function ghModal(){
   const tok=ghToken();
-  modal(`<button class="btn sm ghost x" data-act="close">關閉</button><h3>追蹤清單同步設定</h3>
-    <p style="font-size:13.5px;color:var(--muted);margin:4px 0 10px">設定後，這台裝置加入的公司、群組、追蹤與風控設定會和其他裝置自動同步。每台裝置可以用不同的權杖（例如「財報羅盤－Mac」「財報羅盤－iPhone」）。權杖只儲存在這個瀏覽器，不會放進網站程式碼。</p>
+  modal(`<button class="btn sm ghost x" data-act="close">關閉</button><h3>跨裝置同步設定</h3>
+    <p style="font-size:13.5px;color:var(--muted);margin:4px 0 10px">設定後，這台裝置加入的公司、群組、追蹤與風控設定會和其他裝置自動同步；交易紀錄與持倉停損另外存到只有您看得到的私人專案 stock-compass-data。每台裝置可以用不同的權杖（例如「財報羅盤－Mac」「財報羅盤－iPhone」）。權杖只儲存在這個瀏覽器，不會放進網站程式碼。</p>
     <ol style="font-size:13.5px;padding-left:20px;margin:0 0 12px;display:grid;gap:4px">
       <li>開啟 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
       <li>Token name 填「財報羅盤－這台裝置名稱」，Expiration 選 1 年（或自訂）</li>
-      <li>Repository access 選 <b>Only select repositories</b> → 勾選 <b>stock-compass</b></li>
+      <li>Repository access 選 <b>Only select repositories</b> → 勾選 <b>stock-compass</b> 和 <b>stock-compass-data</b> 兩個</li>
       <li>Permissions → Repository permissions → <b>Contents</b> 改成 <b>Read and write</b></li>
       <li>按 Generate token，複製以 <code>github_pat_</code> 開頭的權杖，貼到下方</li></ol>
+    <p style="font-size:13.5px;margin:0 0 12px"><b>已經有權杖？</b>不必重新產生：到 <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">GitHub 權杖頁</a> 點開這台裝置的權杖 → Edit → Repository access 加選 <b>stock-compass-data</b> → Update，再回來按「立即同步」。</p>
     <div class="field"><label for="ghTok">GitHub 權杖</label><input id="ghTok" type="password" autocomplete="off" placeholder="${tok?'已設定（重新貼上可更換）':'github_pat_…'}"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">${tok?'<button class="btn danger" data-act="ghRemove">移除權杖</button>':''}<button class="btn" data-act="ghNow" ${tok?'':'disabled'}>立即同步</button><button class="btn pri" data-act="ghSave">儲存並同步</button></div>`);
 }
@@ -1728,15 +1729,102 @@ const SG_GATES=[[1,'閘門 1｜結構止跌',[['a','低點 L 後形成反彈'],[
  [4,'閘門 4｜交易可行性與風控',[['a','停損位已定義（L2 下方）'],['b','報酬風險比 ≥ 2 : 1（逆勢 2.5）'],['c','單筆損失 ≤ 設定比例（含 60 日部位倍率）'],['d','未過度延伸（距 H ≤ 5%）'],['e','大盤與族群非急跌']]]];
 const SG_TONE={'尚未打底':'bad','初步止跌':'warn','打底待確認':'info','可評估進場':'good','失效／疑似假突破':'bad','資料不足':'na'};
 function sgBadge(s){ const t=SG_TONE[s]; return `<span class="st ${t==='info'?'':t}" style="${t==='info'?'background:var(--accent-soft);color:var(--accent)':''}">${s}</span>`; }
-/* ---------- 交易紀錄與持倉判讀（只存在這台裝置的瀏覽器；不寫入公開的 GitHub 清單檔） ---------- */
+/* ---------- 交易紀錄與持倉判讀（存在瀏覽器，並同步到私人專案；不寫入公開的 GitHub 清單檔） ---------- */
 const TR_FEE=.001425, TR_FEEMIN=20, TR_TAX=.003, TR_COL='#0ea5e9';
 const isEtfId=id=>/^00/.test(id), trTax=id=>isEtfId(id)?.001:TR_TAX;   // 賣出證交稅：股票 0.3%、ETF 0.1%
 function trLoad(){ try{ const t=JSON.parse(LS.getItem('compass-trades')||'{}'); return t&&typeof t==='object'&&!Array.isArray(t)?t:{}; }catch(e){ return {}; } }
-function trSave(){ try{ LS.setItem('compass-trades',JSON.stringify(S.trades||{})); }catch(e){ toast('交易紀錄儲存失敗'); } }
-// 持倉停損（依買進成本）：預設＝平均成本 ×（1 − 8%），可逐檔手動設定；手動值同樣只存在這台裝置的瀏覽器
+function trSave(){ try{ LS.setItem('compass-trades',JSON.stringify(S.trades||{})); trSync(); }catch(e){ toast('交易紀錄儲存失敗'); } }
+// 持倉停損（依買進成本）：預設＝平均成本 ×（1 − 8%），可逐檔手動設定；手動值與交易紀錄一起同步
 const TR_STOP_PCT=8, TR_NEAR=.03;
 function trStopLoad(){ try{ const t=JSON.parse(LS.getItem('compass-trstop')||'{}'); return t&&typeof t==='object'&&!Array.isArray(t)?t:{}; }catch(e){ return {}; } }
-function trStopSave(){ try{ LS.setItem('compass-trstop',JSON.stringify(S.trStops||{})); }catch(e){ toast('持倉停損設定儲存失敗'); } }
+function trStopSave(){ try{ LS.setItem('compass-trstop',JSON.stringify(S.trStops||{})); trSync(); }catch(e){ toast('持倉停損設定儲存失敗'); } }
+/* ---------- 交易紀錄跨裝置同步（只寫入私人專案 stock-compass-data；確認專案為私人才讀寫，絕不寫進公開的網站專案） ---------- */
+const TRGH={repo:'stock-compass-data',path:ENV==='test'?'trades-test.json':'trades.json'};
+const trJ=(k,d)=>{ try{ return JSON.parse(LS.getItem(k)||'null')||d; }catch(e){ return d; } };
+const trPut=(k,v)=>{ try{ LS.setItem(k,JSON.stringify(v)); return true; }catch(e){ return false; } };
+const trCount=t=>Object.values(t||{}).reduce((a,x)=>a+x.length,0);
+// 整理成固定順序，並略過格式不正確的項目
+function trClean(d){
+  const trades={}, stops={}, T=d?.trades||{}, P=d?.stops||{};
+  for(const id of Object.keys(T).sort()){ if(!/^[0-9A-Z]{4,6}$/.test(id)||!Array.isArray(T[id])) continue; const m=new Map();
+    for(const t of T[id]) if(t&&/^[0-9a-z]{4,40}$/i.test(t.tid||'')&&/^\d{4}-\d{2}-\d{2}$/.test(t.d)&&+t.px>0&&+t.sh>0) m.set(t.tid,{tid:t.tid,d:t.d,side:t.side==='S'?'S':'B',px:+t.px,sh:Math.round(+t.sh),n:String(t.n||'').slice(0,60),ts:+t.ts||0});
+    if(m.size) trades[id]=[...m.values()].sort((a,b)=>a.ts-b.ts||(a.tid<b.tid?-1:1)); }
+  for(const id of Object.keys(P).sort()) if(/^[0-9A-Z]{4,6}$/.test(id)&&+P[id]>0) stops[id]=+P[id];
+  return {trades,stops};
+}
+// 三方合併：以上次同步的內容為基準。沒有基準（第一次同步）時只新增、不刪除任何一端的紀錄
+function trMerge(base,local,remote){
+  const out={trades:{},stops:{}}, bt=new Set(base?.tids||[]), bs=base?.stops||{};
+  for(const id of uniq([...Object.keys(remote.trades),...Object.keys(local.trades)])){
+    const L=local.trades[id]||[], R=remote.trades[id]||[], lt=new Set(L.map(t=>t.tid)), rt=new Set(R.map(t=>t.tid));
+    out.trades[id]=[...R.filter(t=>lt.has(t.tid)||!bt.has(t.tid)), ...L.filter(t=>!rt.has(t.tid)&&!bt.has(t.tid))]; }
+  for(const id of uniq([...Object.keys(remote.stops),...Object.keys(local.stops)])){
+    const v=local.stops[id]===bs[id]||(!base&&remote.stops[id]>0)?remote.stops[id]:local.stops[id]; if(v>0) out.stops[id]=v; }
+  return trClean(out);
+}
+// 兩台各自手動輸入、內容完全相同的紀錄：不自動刪，只提醒
+function trTwins(local,remote){ let n=0; const k=t=>[t.d,t.side,t.px,t.sh].join('|');
+  for(const id in local.trades){ const R=remote.trades[id]||[], rt=new Set(R.map(t=>t.tid)), lt=new Set(local.trades[id].map(t=>t.tid)), only=R.filter(t=>!lt.has(t.tid)).map(k);
+    for(const t of local.trades[id]) if(!rt.has(t.tid)&&only.includes(k(t))) n++; } return n; }
+function trLocal(){ S.trades=trLoad(); S.trStops=trStopLoad(); return trClean({trades:S.trades,stops:S.trStops}); }   // 一律以瀏覽器最新內容為準，避免同時開兩個分頁時互相蓋掉
+const TR_NOACC='權杖尚未開放私人專案 stock-compass-data 的讀寫權限';
+async function trApi(path,opt={}){ return fetch(`https://api.github.com/repos/${GH.owner}/${TRGH.repo}${path}`,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+ghToken(),Accept:'application/vnd.github+json'}}); }
+async function trGet(){
+  const m=await trApi('?t='+Date.now());
+  if(m.status===404||m.status===403) throw new Error(TR_NOACC);
+  if(!m.ok) throw new Error(m.status===401?'權杖無效或已過期':'GitHub 回應 '+m.status);
+  if((await m.json()).private!==true) throw new Error('stock-compass-data 不是私人專案，為保護資料已停止同步');
+  const r=await trApi(`/contents/${TRGH.path}?t=${Date.now()}`);
+  if(r.status===404) return {sha:null,data:null};
+  if(!r.ok) throw new Error(r.status===403?TR_NOACC:'GitHub 回應 '+r.status);
+  const j=await r.json(), data=JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\s/g,'')))));
+  if(data?.app!=='stock-compass-trades'||!data.trades) throw new Error('雲端交易紀錄檔格式不正確，未做任何更動');
+  return {sha:j.sha,data};
+}
+let trBusy=false, trAgain=false, trT;
+function trSync(){ if(!AUTO||!ghToken()) return; clearTimeout(trT); trT=setTimeout(()=>trRun(true),1200); }
+async function trRun(tell){
+  if(!AUTO||!ghToken()) return; if(trBusy){ trAgain=true; return; }
+  trBusy=true; let changed=false, st;
+  try{
+    for(let n=0;;n++){
+      if(n===4) throw new Error('其他裝置同時在更新，請稍後再試');
+      const {sha,data}=await trGet(), local=trLocal(), remote=trClean(data);
+      // 雲端沒有檔案，或本機紀錄被清空／讀不到時，不沿用舊基準，避免誤判成「使用者刪除」
+      let raw=null; try{ raw=JSON.parse(LS.getItem('compass-trades')); }catch(e){}
+      const base=data&&raw?trJ('compass-trbase',null):null, out=trMerge(base,local,remote), twins=base?0:trTwins(local,remote);
+      if(!same(out,local)){
+        if(!trPut('compass-trades',out.trades)||!trPut('compass-trstop',out.stops)) throw new Error('此瀏覽器無法儲存交易紀錄');
+        S.trades=out.trades; S.trStops=out.stops; changed=true;
+      }
+      if(!data||!same(out,remote)){
+        const body=btoa(unescape(encodeURIComponent(JSON.stringify({app:'stock-compass-trades',v:1,updatedAt:new Date().toISOString(),...out},null,2))));
+        const p=await trApi(`/contents/${TRGH.path}`,{method:'PUT',body:JSON.stringify({message:`同步交易紀錄（${trCount(out.trades)} 筆）`,content:body,sha:sha||undefined})});
+        if(p.status===409||p.status===422) continue;   // 另一台裝置剛好也寫入：重讀後再合併
+        if(!p.ok) throw new Error(p.status===401?'權杖無效或已過期':p.status===403||p.status===404?TR_NOACC:'GitHub 回應 '+p.status);
+      }
+      trPut('compass-trbase',{tids:Object.values(out.trades).flat().map(t=>t.tid),stops:out.stops});
+      st={ok:true,at:Date.now(),n:trCount(out.trades)};
+      if(twins) toast(`交易紀錄已合併，其中 ${twins} 筆內容相同，可能重複輸入，請檢查後自行刪除`,10000);
+      break;
+    }
+  }catch(e){ st={ok:false,at:Date.now(),err:e.message||String(e)}; if(tell) toast('交易紀錄同步失敗：'+st.err+'。紀錄仍保留在這台裝置',7000); }
+  trPut('compass-trstate',st); trBusy=false;
+  if(changed&&!S.trOpen) render(); else { const el=$('#trSyncNote'); if(el) el.innerHTML=trSyncNote(); }   // 正在填寫交易時不重畫，避免清掉輸入內容
+  if(trAgain){ trAgain=false; trSync(); }
+}
+function trSyncNote(){
+  if(!onPages) return '交易紀錄存在此瀏覽器。';
+  const b=t=>`<button class="btn sm ghost" data-act="ghSetup">${t}</button>`, st=trJ('compass-trstate',null);
+  if(!ghToken()) return '⚠ 交易紀錄只存在這台裝置，尚未同步。'+b('設定同步');
+  if(!st) return '交易紀錄同步中…';
+  if(!st.ok) return `⚠ 交易紀錄未同步：${esc(st.err)}。紀錄仍保留在這台裝置。`+b('查看設定');
+  return `✓ 交易紀錄已跨裝置同步（${st.n} 筆，${new Date(st.at).toLocaleString('zh-TW',{hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}），存放在您的私人 GitHub 專案。`;
+}
+if(AUTO){
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') trRun(false); });
+  window.addEventListener('storage',e=>{ if(/compass-(trades|trstop)$/.test(e.key||'')){ trLocal(); if(!S.trOpen) render(); } });   // 同一瀏覽器的其他分頁有變更
+}
 // 每次買進後以當時平均成本 ×（1 − 停損比例）計算，停損只上移不下移（加碼攤低成本也不下移）；全部賣出後重新起算
 function trCostStop(P){
   let sh=0, cost=0, stop=null, held=false;
@@ -1904,7 +1992,7 @@ function posPanel(id,E){
     <div class="field" style="flex:1;min-width:140px"><label for="trN">備註（選填）</label><input id="trN" type="text" maxlength="60" value="${esc(f.n||'')}" placeholder="例：突破 H 首批"></div>
     <button class="btn pri" data-act="trAdd">＋ 記錄交易</button></div>`;
   const tools=`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm ghost" data-act="trForm">${S.trOpen?'收合':'＋ 新增交易'}</button><button class="btn sm ghost" data-act="trExport" title="把所有個股的交易紀錄存成檔案，可在另一台裝置匯入">匯出</button><button class="btn sm ghost" data-act="trImpBtn">匯入</button><input type="file" id="trFile" accept=".json,application/json" data-chg="trImport" hidden></span>`;
-  let h=`<div class="panel tr-panel"><div class="tr-head"><div><b style="font-size:16px">我的持倉｜以買進成本為基準判讀</b><div class="cap" style="margin:2px 0 0">交易紀錄只存在這台裝置的瀏覽器，不會同步到公開的 GitHub 清單；換裝置請用「匯出／匯入」。損益為估計值（手續費 0.1425%、證交稅 0.3%，未計券商折讓）。</div></div>${tools}</div>`;
+  let h=`<div class="panel tr-panel"><div class="tr-head"><div><b style="font-size:16px">我的持倉｜以買進成本為基準判讀</b><div class="cap" style="margin:2px 0 0"><span id="trSyncNote">${trSyncNote()}</span>　損益為估計值（手續費 0.1425%、證交稅 0.3%，未計券商折讓）。</div></div>${tools}</div>`;
   if(S.trOpen||!P) h+=form;
   if(!P) return h+`<p class="cap" style="margin:10px 0 0">尚無 ${esc(nameOf(id))} 的交易紀錄。記錄買進日期、價格與張數後，系統會以你的平均成本為基準設定持倉停損（預設成本下方 ${TR_STOP_PCT}%，可手動修改），判讀是否逼近或觸及停損；技術結構（L2、H、四道閘門）另列為個股結構提醒。</p></div>`;
   if(P.err.length) h+=`<div class="banner warn" style="margin:10px 0 0">⚠ ${P.err.map(esc).join('；')}</div>`;
@@ -2404,19 +2492,19 @@ const A={
     if(!(sh>0)) return toast('請輸入數量');
     const t={tid:Date.now().toString(36)+Math.random().toString(36).slice(2,6), d:f.d, side:f.side==='S'?'S':'B', px, sh, n:f.n.slice(0,60), ts:Date.now()};
     if(t.side==='S'){ const P=trPos(id), held=(P?.rows||[]).filter(r=>r.d<=t.d).reduce((a,r)=>a+(r.side==='B'?r.sh:-r.sh),0); if(sh>held) return toast(`賣出數量超過 ${t.d} 當時的持股（${trQty(Math.max(0,held))}）`); }
-    S.trades={...(S.trades||{}),[id]:[...((S.trades||{})[id]||[]),t]}; trSave(); S.trForm=null; S.trOpen=false;
+    trLocal(); S.trades={...(S.trades||{}),[id]:[...((S.trades||{})[id]||[]),t]}; trSave(); S.trForm=null; S.trOpen=false;
     toast(`已記錄：${t.d} ${t.side==='B'?'買進':'賣出'} ${nameOf(id)} ${trQty(sh)} @ ${nf(px)}`); render(); },
   etfHeldOpen:()=>{ A.nav({v:'etf'}); document.getElementById('etfHeld')?.scrollIntoView({block:'start'}); },
   updEtfHeld:async()=>{ if(S.busy||pxRunning) return toast('正在更新其他資料，請稍後再試'); pxRunning=true; toast('正在更新持有 ETF 股價…'); try{ const n=await etfHeldPx(); render(); toast(n?`已更新 ${n} 檔持有 ETF 的股價`:'目前沒有新資料'); }catch(e){ toast(hostError(e),6000); } finally{ pxRunning=false; } },
   trDelX:()=>{ S.trDel=null; render(); },
-  trDel:d=>{ if(S.trDel!==d.tid){ S.trDel=d.tid; render(); return; } const id=d.id||S.sigId; S.trades={...S.trades,[id]:(S.trades[id]||[]).filter(x=>x.tid!==d.tid)}; if(!S.trades[id].length) delete S.trades[id]; S.trDel=null; trSave(); toast('已刪除這筆交易'); render(); },
+  trDel:d=>{ if(S.trDel!==d.tid){ S.trDel=d.tid; render(); return; } const id=d.id||S.sigId; trLocal(); S.trades={...S.trades,[id]:(S.trades[id]||[]).filter(x=>x.tid!==d.tid)}; if(!S.trades[id].length) delete S.trades[id]; S.trDel=null; trSave(); toast('已刪除這筆交易'); render(); },
   trExport:()=>{ const n=Object.values(S.trades||{}).reduce((a,x)=>a+x.length,0); if(!n) return toast('目前沒有交易紀錄');
     const b=new Blob([JSON.stringify({app:'stock-compass-trades',v:1,exportedAt:new Date().toISOString(),trades:S.trades,stops:S.trStops||{}},null,2)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='財報羅盤交易紀錄_'+trToday()+'.json'; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},500); toast(`已匯出 ${n} 筆交易紀錄`); },
   trImpBtn:()=>$('#trFile')?.click(),
   trStopSet:()=>{ const id=S.sigId, v=+(($('#trStop')?.value??'').trim()); if(!(v>0)) return toast('請輸入停損價');
-    S.trStops={...(S.trStops||{}),[id]:v}; trStopSave(); toast(`已設定 ${nameOf(id)} 持倉停損 ${nf(v)}`); render(); },
-  trStopClr:()=>{ const id=S.sigId, b={...(S.trStops||{})}; delete b[id]; S.trStops=b; trStopSave(); toast(`${nameOf(id)} 改回預設持倉停損（成本 −${TR_STOP_PCT}%）`); render(); },
+    trLocal(); S.trStops={...(S.trStops||{}),[id]:v}; trStopSave(); toast(`已設定 ${nameOf(id)} 持倉停損 ${nf(v)}`); render(); },
+  trStopClr:()=>{ trLocal(); const id=S.sigId, b={...(S.trStops||{})}; delete b[id]; S.trStops=b; trStopSave(); toast(`${nameOf(id)} 改回預設持倉停損（成本 −${TR_STOP_PCT}%）`); render(); },
   nav:d=>{S.view=d.v; try{LS.setItem('compass-view',d.v)}catch(e){} render(true); window.scrollTo(0,0);},
   addCo:()=>addCoModal(), groups:()=>groupsModal(), close:closeModal, closeBg:(d,e)=>{ if(e.target.classList.contains('modal-bg')) closeModal(); },
   addOne:async d=>{ const id=d.id; if(!S.me.companies.includes(id)) S.me.companies.push(id); persist(); S.sel=id; S.scope='all'; S.view='health'; closeModal(); render();
@@ -2433,9 +2521,9 @@ const A={
   fmSave:async()=>{ const v=$('#fmTok').value.trim(); if(!v){ closeModal(); return; } if(!/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(v)){ toast('金鑰格式不正確，請從 FinMind 會員頁按「複製」後貼上'); return; }
     try{ LS.setItem('compass-fm',v); }catch(e){ toast('此瀏覽器無法儲存金鑰'); return; } S.direct=null; closeModal(); renderFoot(); toast('已儲存 FinMind 金鑰，之後下載資料會使用會員額度'); fetchMissing(); },
   fmRemove:()=>{ try{ LS.removeItem('compass-fm'); }catch(e){} S.direct=null; closeModal(); renderFoot(); toast('已移除 FinMind 金鑰'); },
-  ghSave:()=>{ const v=$('#ghTok').value.trim(); if(v){ if(!/^(github_pat_|ghp_)/.test(v)){ toast('權杖格式不正確，應以 github_pat_ 開頭'); return; } try{ LS.setItem('compass-gh',v); }catch(e){ toast('此瀏覽器無法儲存權杖'); return; } } closeModal(); toast('同步中…'); ghRun(true); },
-  ghNow:()=>{ closeModal(); toast('同步中…'); ghRun(true); },
-  ghRemove:()=>{ try{ LS.removeItem('compass-gh'); LS.removeItem('compass-gh-state'); }catch(e){} closeModal(); render(); toast('已移除權杖，此裝置的變更不再上傳'); },
+  ghSave:()=>{ const v=$('#ghTok').value.trim(); if(v){ if(!/^(github_pat_|ghp_)/.test(v)){ toast('權杖格式不正確，應以 github_pat_ 開頭'); return; } try{ LS.setItem('compass-gh',v); }catch(e){ toast('此瀏覽器無法儲存權杖'); return; } } closeModal(); toast('同步中…'); ghRun(true); trRun(true); },
+  ghNow:()=>{ closeModal(); toast('同步中…'); ghRun(true); trRun(true); },
+  ghRemove:()=>{ try{ LS.removeItem('compass-gh'); LS.removeItem('compass-gh-state'); LS.removeItem('compass-trstate'); }catch(e){} closeModal(); render(); toast('已移除權杖，此裝置的變更不再上傳'); },
   sgOpen:d=>{ S.sigId=d.id; A.nav({v:'signal'}); },
   updSig:()=>runUpdate([S.sigId],'更新 '+nameOf(S.sigId)),
   sigTab:d=>{ S.sigTab=d.v; render(true); },
@@ -2466,7 +2554,7 @@ const CHG={
   cmp:(v,d,el)=>{ const c=S.etf.cmp; const i=c.indexOf(d.id); if(el.checked&&i<0){ if(c.length>=3){el.checked=false; toast('最多比較 3 檔'); return;} c.push(d.id);} else if(!el.checked&&i>=0) c.splice(i,1); render(); },
   trImport:async(v,d,el)=>{ const file=el.files?.[0]; if(!file) return; let j; try{ j=JSON.parse(await file.text()); }catch(e){ return toast('檔案格式不正確'); }
     const src=j?.trades&&typeof j.trades==='object'?j.trades:null; if(!src) return toast('這不是財報羅盤的交易紀錄檔');
-    let add=0; const out={...(S.trades||{})};
+    trLocal(); let add=0; const out={...(S.trades||{})};
     for(const id in src){ if(!/^[0-9A-Z]{4,6}$/.test(id)||!Array.isArray(src[id])) continue; const have=new Set((out[id]||[]).map(x=>x.tid)), list=[...(out[id]||[])];
       for(const t of src[id]){ if(!t||have.has(t.tid)||!/^\d{4}-\d{2}-\d{2}$/.test(t.d)||!(+t.px>0)||!(+t.sh>0)) continue; list.push({tid:String(t.tid||Date.now().toString(36)+Math.random().toString(36).slice(2,6)),d:t.d,side:t.side==='S'?'S':'B',px:+t.px,sh:Math.round(+t.sh),n:String(t.n||'').slice(0,60),ts:+t.ts||Date.now()}); add++; }
       if(list.length) out[id]=list; }
@@ -2525,7 +2613,7 @@ readHash();
 render();
 loadRemoteSignals();
 loadEtfHold();
-if(AUTO) ghRun(false);
+if(AUTO){ ghRun(false); trRun(false); }
 
 (async()=>{
   if(!window.claude?.use) return;
