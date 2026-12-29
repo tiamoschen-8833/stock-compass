@@ -1725,6 +1725,19 @@ function sgBadge(s){ const t=SG_TONE[s]; return `<span class="st ${t==='info'?''
 const TR_FEE=.001425, TR_FEEMIN=20, TR_TAX=.003, TR_COL='#0ea5e9';
 function trLoad(){ try{ const t=JSON.parse(LS.getItem('compass-trades')||'{}'); return t&&typeof t==='object'&&!Array.isArray(t)?t:{}; }catch(e){ return {}; } }
 function trSave(){ try{ LS.setItem('compass-trades',JSON.stringify(S.trades||{})); }catch(e){ toast('交易紀錄儲存失敗'); } }
+// 持倉停損（依買進成本）：預設＝平均成本 ×（1 − 8%），可逐檔手動設定；手動值同樣只存在這台裝置的瀏覽器
+const TR_STOP_PCT=8, TR_NEAR=.03;
+function trStopLoad(){ try{ const t=JSON.parse(LS.getItem('compass-trstop')||'{}'); return t&&typeof t==='object'&&!Array.isArray(t)?t:{}; }catch(e){ return {}; } }
+function trStopSave(){ try{ LS.setItem('compass-trstop',JSON.stringify(S.trStops||{})); }catch(e){ toast('持倉停損設定儲存失敗'); } }
+// 每次買進後以當時平均成本 ×（1 − 停損比例）計算，停損只上移不下移（加碼攤低成本也不下移）；全部賣出後重新起算
+function trCostStop(P){
+  let sh=0, cost=0, stop=null, held=false;
+  for(const r of P.rows){
+    if(r.side==='B'){ if(sh===0){ cost=0; stop=null; held=false; } sh+=r.sh; cost+=r.amt*(r.f||1); const s=cost/sh*(1-TR_STOP_PCT/100); if(stop!=null&&s<stop) held=true; stop=stop==null?s:Math.max(stop,s); }
+    else if(sh>0){ const q=Math.min(r.sh,sh); cost-=cost/sh*q; sh-=q; if(sh===0){ cost=0; stop=null; held=false; } }
+  }
+  return {stop, held};
+}
 const trList=id=>((S.trades||{})[id]||[]).slice().sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:(a.ts||0)-(b.ts||0));
 const trFee=amt=>amt>0?Math.max(TR_FEEMIN,Math.round(amt*TR_FEE)):0;
 const trQty=sh=>{ const l=Math.floor(sh/1000), o=sh%1000; return (l?l+' 張':'')+(o?(l?' ':'')+nf(o,0)+' 股':'')||'0 股'; };
@@ -1776,9 +1789,10 @@ function posEval(id,E){
   const O={P,close,si,date:px[i][0]};
   O.E0=si>=45&&si<=i?signalEval(id,si):null;            // 進場當日的四道閘門判讀（同一套規則，不改任何閘門）
   O.after=si>i;                                          // 交易日晚於最新行情
-  // 持倉停損只上移不下移：取「進場時停損」與「目前結構停損」較高者
-  const s0=O.E0?.stop??null, s1=E.stop??null;
-  O.stop=s0!=null&&s1!=null?Math.max(s0,s1):(s1??s0); O.stopSrc=O.stop==null?'':s1==null?'進場時停損（目前結構無停損，沿用）':s0!=null&&O.stop===s0&&s0!==s1?'進場時停損（結構停損較低，停損不下移）':'目前結構停損（L2 下方）';
+  // 持倉停損依買進成本：手動設定優先；未設定時用平均成本 ×（1 − 8%），只上移不下移。技術結構停損（L2 下方）只作個股結構參考
+  const man=+((S.trStops||{})[id]), CS=trCostStop(P);
+  O.manual=man>0; O.stop=O.manual?man:CS.stop; O.sStop=E.stop??null;
+  O.stopSrc=O.manual?'手動設定':`依成本 −${TR_STOP_PCT}%（預設，待確認）${CS.held?'；加碼攤低成本，停損不下移':''}`;
   O.tgt=E.target??O.E0?.target??null;
   O.mv=close*P.sh; O.unreal=(close-P.avg)*P.sh; O.uPct=close/P.avg-1;
   O.net=O.mv-trFee(O.mv)-Math.round(O.mv*TR_TAX)-P.cost-P.fees;
@@ -1792,15 +1806,21 @@ function posEval(id,E){
   // ── 判讀（只讀取四道閘門的結果，不改變閘門本身）
   const why=[]; let v;
   const nearL2=E.L2!=null&&close>=E.L2&&close<=E.L2*1.05;
-  if(E.invalid==='跌破 L2'||(O.stop!=null&&close<=O.stop)) v=['bad','觸及停損區',`收盤 ${nf(close)} 已在持倉停損 ${nf(O.stop)} 之下${E.invalid==='跌破 L2'?'，且結構跌破 L2':''}：技術假設失效，依紀律出場，不攤平。`];
+  if(O.stop!=null&&close<=O.stop) v=['bad','觸及持倉停損',`收盤 ${nf(close)} 已在持倉停損 ${nf(O.stop)}（${O.stopSrc}）之下，相對成本 ${pct(O.uPct)}：依紀律出場，不攤平。`];
+  else if(O.toStop!=null&&O.toStop<=TR_NEAR) v=['warn','逼近持倉停損',`距持倉停損 ${nf(O.stop)} 僅 ${pct(O.toStop,false)}，相對成本 ${pct(O.uPct)}：收盤跌破即執行停損。`];
   else if(O.tgt!=null&&close>=O.tgt) v=['good','已達第一目標',`收盤 ${nf(close)} 已達第一目標 ${nf(O.tgt)}：可分批獲利（例如先出一半），剩餘部位停損上移至成本以上。`];
-  else if(O.remRR!=null&&O.remRR<1&&close>A) v=['warn','獲利接近風險',`上檔距目標剩 ${pct(O.toTgt)}，下檔距停損 ${pct(-O.toStop)}，剩餘報酬風險比僅 ${O.remRR.toFixed(2)} : 1，續抱的報酬已不足以補償風險：宜分批獲利或把停損上移。`];
-  else if(O.toStop!=null&&O.toStop<=.03) v=['warn','逼近停損',`距持倉停損 ${nf(O.stop)} 僅 ${pct(O.toStop,false)}：觀察能否守住 L2，跌破即執行停損。`];
-  else if(E.invalid) v=['warn','疑似假突破',`突破 H ${nf(E.H)} 後跌回 H 下方：停止加碼，評估降低部位。`];
-  else if(E.gates[1]?.pass&&nearL2&&E.status!=='可評估進場') v=['info','守住底部，觀察反彈',`收盤距 L2 ${nf(E.L2)} 僅 ${pct(close/E.L2-1)}，結構止跌仍成立：守 L2 不破、量縮價穩為觸底訊號；等收盤突破 H ${E.H!=null?nf(E.H):''} 且量能達標才確認反彈。`];
-  else if(E.status==='尚未打底') v=['warn','尚未止跌',`持股所在結構尚未打底（閘門 1 未通過），沒有可依靠的底部，只能以停損控管。`];
-  else if(E.status==='可評估進場') v=['good','結構與動能皆通過',`四道閘門通過，可續抱；以 MA20 與停損上移管理部位。`];
-  else v=['info','持有觀察',`目前狀態「${E.status}」，持倉在停損與目標之間，依計畫持有。`];
+  else if(O.remRR!=null&&O.remRR<1&&close>A) v=['warn','獲利接近風險',`上檔距目標剩 ${pct(O.toTgt)}，下檔距持倉停損 ${pct(-O.toStop)}，剩餘報酬風險比僅 ${O.remRR.toFixed(2)} : 1：宜分批獲利或把停損上移。`];
+  else v=['info','持有觀察',`距持倉停損 ${O.stop!=null?nf(O.stop):'—'} 還有 ${O.toStop!=null?pct(O.toStop,false):'—'}，相對成本 ${pct(O.uPct)}，依計畫持有。`];
+  // 個股結構提醒：四道閘門與技術結構的結果照原規則顯示，但不判定持倉停損
+  const st=[];
+  if(E.invalid==='跌破 L2') st.push(['warn',`個股收盤跌破前一日的 L2：技術結構失效（不代表觸及您的持倉停損）。`]);
+  else if(E.invalid) st.push(['warn',`突破 H ${nf(E.H)} 後跌回 H 下方，疑似假突破：停止加碼。`]);
+  if(E.status==='尚未打底') st.push(['warn','個股結構尚未打底（閘門 1 未通過），沒有可依靠的技術底部。']);
+  else if(E.gates[1]?.pass&&nearL2&&E.status!=='可評估進場') st.push(['info',`收盤距 L2 ${nf(E.L2)} 僅 ${pct(close/E.L2-1)}，結構止跌仍成立；等收盤突破 H ${E.H!=null?nf(E.H):''} 且量能達標才確認反彈。`]);
+  else if(E.status==='可評估進場') st.push(['good','四道閘門通過，結構與動能皆成立。']);
+  if(O.sStop!=null&&O.stop!=null&&O.sStop>O.stop&&O.sStop<close) st.push(['info',`技術結構停損 ${nf(O.sStop)} 高於持倉停損 ${nf(O.stop)}，可考慮把持倉停損上移（由您決定，不會自動調整）。`]);
+  const L2e=O.E0?.L2??null; if(L2e!=null&&A<L2e) st.push(['info',`進場均價 ${nf(A)} 低於進場當時的 L2 ${nf(L2e)}，不是四道閘門的進場點，持有時更要守住持倉停損。`]);
+  O.struct=st;
   if(O.gainR!=null&&O.gainR>=1&&O.stop<A) why.push(['good',`已獲利 ${O.gainR.toFixed(1)}R（1R＝成本到停損的距離 ${nf(O.R1)} 元）：可把停損上移到成本 ${nf(P.avg)}，鎖住不賠。`]);
   if(O.stop!=null&&O.stop>=A) why.push(['good',`持倉停損 ${nf(O.stop)} 已高於成本，觸及停損仍可保住約 ${nf(O.plStop,0)} 元獲利。`]);
   if(O.riskNow!=null&&O.riskNow>O.maxLoss*1.05) why.push(['warn',`若現在觸及停損，將回吐 ${nf(O.riskNow,0)} 元，超過設定的單筆最大損失 ${nf(O.maxLoss,0)} 元：部位偏大或停損過遠，可考慮減碼。`]);
@@ -1812,7 +1832,7 @@ function posEval(id,E){
 }
 function posGauge(O,E){
   // 停損／L2／H／目標尚未成形時（例如尚未打底），仍以 MA20、MA60 與前低 L 作參考，位置尺不會消失
-  const pts=[[O.stop,'停損','var(--bad)'],[E.L2,'L2','var(--down)'],[E.L2==null?E.L:null,'前低 L','var(--down)'],[O.P.avgA,'成本',TR_COL],[E.H,'H','var(--accent)'],[O.tgt,'目標','var(--good)'],[E.m20,'MA20','var(--ma20)'],[E.t60?.m,'MA60','var(--ma60)'],[O.close,'現價','var(--ink)']].filter(x=>x[0]!=null&&isFinite(x[0]));
+  const pts=[[O.stop,'持倉停損','var(--bad)'],[O.sStop!=null&&O.sStop!==O.stop?O.sStop:null,'結構停損','var(--warn)'],[E.L2,'L2','var(--down)'],[E.L2==null?E.L:null,'前低 L','var(--down)'],[O.P.avgA,'成本',TR_COL],[E.H,'H','var(--accent)'],[O.tgt,'目標','var(--good)'],[E.m20,'MA20','var(--ma20)'],[E.t60?.m,'MA60','var(--ma60)'],[O.close,'現價','var(--ink)']].filter(x=>x[0]!=null&&isFinite(x[0]));
   if(pts.length<2) return '';
   // 依畫面實際寬度繪製，字級固定不放大；標籤自動分行避免重疊
   const W=Math.max(320,Math.min(1600,((document.getElementById('main')||{}).clientWidth||900)-60)), PL=10, PR=10, FS=13;
@@ -1840,9 +1860,9 @@ function posPanel(id,E){
     <div class="field" style="flex:1;min-width:140px"><label for="trN">備註（選填）</label><input id="trN" type="text" maxlength="60" value="${esc(f.n||'')}" placeholder="例：突破 H 首批"></div>
     <button class="btn pri" data-act="trAdd">＋ 記錄交易</button></div>`;
   const tools=`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm ghost" data-act="trForm">${S.trOpen?'收合':'＋ 新增交易'}</button><button class="btn sm ghost" data-act="trExport" title="把所有個股的交易紀錄存成檔案，可在另一台裝置匯入">匯出</button><button class="btn sm ghost" data-act="trImpBtn">匯入</button><input type="file" id="trFile" accept=".json,application/json" data-chg="trImport" hidden></span>`;
-  let h=`<div class="panel tr-panel"><div class="tr-head"><div><b style="font-size:16px">我的持倉｜以交易紀錄為基準判讀</b><div class="cap" style="margin:2px 0 0">交易紀錄只存在這台裝置的瀏覽器，不會同步到公開的 GitHub 清單；換裝置請用「匯出／匯入」。損益為估計值（手續費 0.1425%、證交稅 0.3%，未計券商折讓）。</div></div>${tools}</div>`;
+  let h=`<div class="panel tr-panel"><div class="tr-head"><div><b style="font-size:16px">我的持倉｜以買進成本為基準判讀</b><div class="cap" style="margin:2px 0 0">交易紀錄只存在這台裝置的瀏覽器，不會同步到公開的 GitHub 清單；換裝置請用「匯出／匯入」。損益為估計值（手續費 0.1425%、證交稅 0.3%，未計券商折讓）。</div></div>${tools}</div>`;
   if(S.trOpen||!P) h+=form;
-  if(!P) return h+`<p class="cap" style="margin:10px 0 0">尚無 ${esc(nameOf(id))} 的交易紀錄。記錄買進日期、價格與張數後，系統會以你的成本為基準，對照四道閘門的停損、L2、H 與目標，判讀是否守住底部、逼近停損或獲利接近風險。</p></div>`;
+  if(!P) return h+`<p class="cap" style="margin:10px 0 0">尚無 ${esc(nameOf(id))} 的交易紀錄。記錄買進日期、價格與張數後，系統會以你的平均成本為基準設定持倉停損（預設成本下方 ${TR_STOP_PCT}%，可手動修改），判讀是否逼近或觸及停損；技術結構（L2、H、四道閘門）另列為個股結構提醒。</p></div>`;
   if(P.err.length) h+=`<div class="banner warn" style="margin:10px 0 0">⚠ ${P.err.map(esc).join('；')}</div>`;
   if(!P.sh){ h+=`<div class="tr-kpis"><div><small>目前持股</small><b>0 股</b><span>已全部賣出</span></div><div><small>已實現損益（估）</small><b class="num ${cls(P.realized)}">${P.realized>0?'+':''}${nf(P.realized,0)}</b><span>元，已扣手續費與證交稅</span></div></div>`; }
   else if(O.close!=null){
@@ -1851,13 +1871,18 @@ function posPanel(id,E){
       <div><small>平均成本</small><b class="num">${nf(P.avg)}</b><span>成本金額 ${nf(P.cost,0)} 元</span></div>
       <div><small>現價 ${O.date}</small><b class="num">${nf(O.close)}</b><span class="${cls(O.uPct)}">${pct(O.uPct,true,2)}</span></div>
       <div><small>未實現損益（估）</small><b class="num ${cls(O.net)}">${O.net>0?'+':''}${nf(O.net,0)}</b><span>帳面 ${O.unreal>0?'+':''}${nf(O.unreal,0)}，扣買賣費稅後</span></div>
+      <div><small>持倉停損</small><b class="num" style="color:var(--bad)">${O.stop!=null?nf(O.stop):'—'}</b><span>${O.toStop!=null?'距現價 '+pct(-O.toStop/(1+O.toStop),false)+'・':''}${esc(O.stopSrc)}</span></div>
       ${P.realized?`<div><small>已實現損益（估）</small><b class="num ${cls(P.realized)}">${P.realized>0?'+':''}${nf(P.realized,0)}</b><span>元</span></div>`:''}</div>`;
+    h+=`<div class="tr-form" style="margin-top:10px"><div class="field"><label for="trStop">持倉停損（手動，選填）</label><input id="trStop" type="number" min="0" step="0.01" inputmode="decimal" value="${O.manual?esc(String(O.stop)):''}" placeholder="${O.stop!=null?nf(O.stop).replace(/,/g,''):''}" style="width:130px"></div>
+      <button class="btn sm pri" data-act="trStopSet">儲存停損</button>${O.manual?'<button class="btn sm ghost" data-act="trStopClr">改回預設（成本 −'+TR_STOP_PCT+'%）</button>':''}
+      <span class="cap" style="margin:0;align-self:center">未手動設定時，以平均成本下方 ${TR_STOP_PCT}% 為持倉停損；收盤跌破即示警，距離 ${TR_NEAR*100}% 內為逼近。</span></div>`;
     h+=trLotTable(O);
     const [tone,title,txt]=O.v;
     h+=`<div class="tr-verdict ${tone}"><b>${title}</b><span>${txt}</span></div>`;
     if(O.why.length) h+=`<div style="margin-top:6px">${O.why.map(([t,m])=>`<div class="tr-why ${t}">${t==='warn'?'⚠':t==='good'?'✓':'•'} ${m}</div>`).join('')}</div>`;
+    if(O.struct?.length) h+=`<div style="margin-top:10px"><b style="font-size:13.5px">個股結構提醒</b><span class="cap" style="margin:0 0 0 6px">依四道閘門與技術結構，不代表您的持倉停損</span>${O.struct.map(([t,m])=>`<div class="tr-why ${t}">${t==='warn'?'⚠':t==='good'?'✓':'•'} ${m}</div>`).join('')}</div>`;
     h+=posGauge(O,E);
-    const lv=[['持倉停損',O.stop,O.stopSrc],['L2 第二低',E.L2,'守住＝底部仍成立'],[E.L2==null?'L 前低':null,E.L2==null?E.L:null,'跌破＝仍在創低'],['MA20',E.m20,'跌破且下彎為減碼警示'],['H 反彈高',E.H,'收盤突破＝反彈確認'],['MA60',E.t60?.m,'中期壓力／支撐'],['第一目標',O.tgt,'可分批獲利']].filter(x=>x[1]!=null);
+    const lv=[['持倉停損',O.stop,O.stopSrc],['技術結構停損',O.sStop,'L2 下方，只作個股結構參考'],['L2 第二低',E.L2,'守住＝底部仍成立'],[E.L2==null?'L 前低':null,E.L2==null?E.L:null,'跌破＝仍在創低'],['MA20',E.m20,'跌破且下彎為減碼警示'],['H 反彈高',E.H,'收盤突破＝反彈確認'],['MA60',E.t60?.m,'中期壓力／支撐'],['第一目標',O.tgt,'可分批獲利']].filter(x=>x[1]!=null);
     h+=`<div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>價位</th><th class="r">價格</th><th class="r">距現價</th><th class="r">相對成本</th><th class="r">到價時損益（帳面）</th><th>意義</th></tr></thead><tbody>
       <tr class="tr-cost"><td><b>我的成本</b></td><td class="r num">${nf(P.avgA)}</td><td class="r num ${cls(P.avgA/O.close-1)}">${pct(P.avgA/O.close-1)}</td><td class="r">—</td><td class="r num">0</td><td>${P.avgA!==P.avg?'已依減資／分割還原，原始均價 '+nf(P.avg):'平均成本（不含費用）'}</td></tr>
       ${lv.map(([t,v,m])=>{ const pl=(v-P.avgA)*P.sh; return `<tr><td>${t}</td><td class="r num">${nf(v)}</td><td class="r num ${cls(v/O.close-1)}">${pct(v/O.close-1)}</td><td class="r num ${cls(v/P.avgA-1)}">${pct(v/P.avgA-1)}</td><td class="r num ${cls(pl)}">${pl>0?'+':''}${nf(pl,0)}</td><td class="cap" style="margin:0">${m}</td></tr>`; }).join('')}</tbody></table></div>`;
@@ -1922,7 +1947,7 @@ function sgCard({id,E,P}){
       ${E.pos?`<div class="panel" style="margin-top:10px;background:var(--sunk);border:0;padding:10px 12px;font-size:13px"><b>部位試算</b><div>可承受損失 ${nf(E.loss,0)} 元，部位上限 ${nf(E.pos,0)} 元（已乘 60 日部位倍率 ${E.mult*100}%）</div><div>首次 50%：約 ${half}（收盤突破 H ${E.H?nf(E.H):''} 且量 ≥ ${E.volNeed??1.3} 倍）</div><div>加碼 50%：約 ${half}（1–5 日內回測 H 守住）</div></div>`:''}
       <p class="cap" style="margin:8px 0 0">RSI 14：${nf(E.rsi,1)}（僅輔助觀察，不作為見底依據）</p></div>
     <div>${SG_GATES.map(([g,t,ks])=>`<div class="bt-rule"><div class="bt-rt" style="display:flex;justify-content:space-between"><span>${t}</span>${E.gates[g]?.pass?'<span class="st good">通過</span>':'<span class="st na">未通過</span>'}</div>${ks.map(([k,l])=>{const x=E.gates[g]?.items?.[k]||{s:'na',d:'—'}; return `<div class="bt-it"><span class="st ${x.s==='ok'?'good':x.s==='no'?'warn':'na'}">${ST3[x.s]}</span><div><b>${l}</b><small>${x.d}</small></div></div>`}).join('')}</div>`).join('')}${dipPanel(E)}</div></div>
-    ${E.alerts.length?`<div style="margin-top:10px">${E.alerts.map(([t,m])=>`<div class="banner ${t==='bad'?'warn':''}" style="margin:6px 0 0">⚠ ${m}</div>`).join('')}</div>`:''}
+    ${E.alerts.length?`<div style="margin-top:10px">${trPos(id)?.sh?'<div class="cap" style="margin:0">個股結構提醒：依技術結構判斷，不代表您的持倉停損；持倉停損請見上方「我的持倉」。</div>':''}${E.alerts.map(([t,m])=>`<div class="banner ${t==='bad'?'warn':''}" style="margin:6px 0 0">⚠ ${trPos(id)?.sh?m.replace('執行停損，不攤平','持倉停損請見上方「我的持倉」'):m}</div>`).join('')}</div>`:''}
     <div class="bt-foot"><div><b>與前一交易日差異</b>${diffs.length?diffs.map(d=>`<div>• ${d}</div>`).join(''):'<div>• 各項判定與前一交易日相同</div>'}</div>
       <div><b>仍欠缺的條件</b><div>${SG_GATES.flatMap(([g,t,ks])=>ks.filter(([k])=>E.gates[g]?.items?.[k]?.s!=='ok').map(([k,l])=>`${g}-${l}`)).join('、')||'四道閘門皆已通過'}</div></div>
       <div><b>結構備註</b>${E.notes.map(n=>`<div>• ${n}</div>`).join('')}</div></div></div>`;
@@ -2299,9 +2324,12 @@ const A={
   trDelX:()=>{ S.trDel=null; render(); },
   trDel:d=>{ if(S.trDel!==d.tid){ S.trDel=d.tid; render(); return; } const id=S.sigId; S.trades={...S.trades,[id]:(S.trades[id]||[]).filter(x=>x.tid!==d.tid)}; if(!S.trades[id].length) delete S.trades[id]; S.trDel=null; trSave(); toast('已刪除這筆交易'); render(); },
   trExport:()=>{ const n=Object.values(S.trades||{}).reduce((a,x)=>a+x.length,0); if(!n) return toast('目前沒有交易紀錄');
-    const b=new Blob([JSON.stringify({app:'stock-compass-trades',v:1,exportedAt:new Date().toISOString(),trades:S.trades},null,2)],{type:'application/json'});
+    const b=new Blob([JSON.stringify({app:'stock-compass-trades',v:1,exportedAt:new Date().toISOString(),trades:S.trades,stops:S.trStops||{}},null,2)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='財報羅盤交易紀錄_'+trToday()+'.json'; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},500); toast(`已匯出 ${n} 筆交易紀錄`); },
   trImpBtn:()=>$('#trFile')?.click(),
+  trStopSet:()=>{ const id=S.sigId, v=+(($('#trStop')?.value??'').trim()); if(!(v>0)) return toast('請輸入停損價');
+    S.trStops={...(S.trStops||{}),[id]:v}; trStopSave(); toast(`已設定 ${nameOf(id)} 持倉停損 ${nf(v)}`); render(); },
+  trStopClr:()=>{ const id=S.sigId, b={...(S.trStops||{})}; delete b[id]; S.trStops=b; trStopSave(); toast(`${nameOf(id)} 改回預設持倉停損（成本 −${TR_STOP_PCT}%）`); render(); },
   nav:d=>{S.view=d.v; try{LS.setItem('compass-view',d.v)}catch(e){} render(true); window.scrollTo(0,0);},
   addCo:()=>addCoModal(), groups:()=>groupsModal(), close:closeModal, closeBg:(d,e)=>{ if(e.target.classList.contains('modal-bg')) closeModal(); },
   addOne:async d=>{ const id=d.id; if(!S.me.companies.includes(id)) S.me.companies.push(id); persist(); S.sel=id; S.scope='all'; S.view='health'; closeModal(); render();
@@ -2355,6 +2383,7 @@ const CHG={
     for(const id in src){ if(!/^[0-9A-Z]{4,6}$/.test(id)||!Array.isArray(src[id])) continue; const have=new Set((out[id]||[]).map(x=>x.tid)), list=[...(out[id]||[])];
       for(const t of src[id]){ if(!t||have.has(t.tid)||!/^\d{4}-\d{2}-\d{2}$/.test(t.d)||!(+t.px>0)||!(+t.sh>0)) continue; list.push({tid:String(t.tid||Date.now().toString(36)+Math.random().toString(36).slice(2,6)),d:t.d,side:t.side==='S'?'S':'B',px:+t.px,sh:Math.round(+t.sh),n:String(t.n||'').slice(0,60),ts:+t.ts||Date.now()}); add++; }
       if(list.length) out[id]=list; }
+    if(j.stops&&typeof j.stops==='object'){ const sp={...(S.trStops||{})}; for(const k in j.stops){ const v=+j.stops[k]; if(/^[0-9A-Z]{4,6}$/.test(k)&&v>0&&!(sp[k]>0)) sp[k]=v; } S.trStops=sp; trStopSave(); }
     el.value=''; S.trades=out; trSave(); toast(add?`已匯入 ${add} 筆交易（重複的已略過）`:'沒有新的交易紀錄'); render(); },
   cfg:(v,d)=>{ const n=+v; if(!(n>0)) return; const id=S.sigId; S.me.sigBy={...(S.me.sigBy||{}),[id]:{...sgCfg(id),[d.k]:n}}; persist(); render(); },
   cfgReset:()=>{ const b={...(S.me.sigBy||{})}; delete b[S.sigId]; S.me.sigBy=b; persist(); render(); },
@@ -2397,7 +2426,7 @@ function render(push){
 try{ const v=LS.getItem('compass-view'); if(v&&NAV.some(n=>n[0]===v)) S.view=v; }catch(e){}
 try{ const m=JSON.parse(LS.getItem('compass-me')||'null'); if(m&&m.companies) S.me={...S.me,...m}; }catch(e){}
 try{ S.briefs=JSON.parse(LS.getItem('compass-briefs')||'{}')||{}; }catch(e){}
-S.trades=trLoad();
+S.trades=trLoad(); S.trStops=trStopLoad();
 document.addEventListener('toggle',e=>{ if(e.target.classList?.contains('tr-log')) S.trLog=e.target.open; },true);
 try{ S.cache=JSON.parse(LS.getItem('compass-cache')||'{}')||{}; }catch(e){}
 try{ S.market=JSON.parse(LS.getItem('compass-market')||'null'); }catch(e){}
