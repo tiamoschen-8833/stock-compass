@@ -1913,11 +1913,19 @@ function posPanel(id,E){
 }
 /* ---------- 價位觀察表：由高到低列出各層壓力、成本、現價、各層支撐；只整理價位，不影響四道閘門，也不是買進訊號 ---------- */
 const LV={near:10, piv:3, range:.25, max:4};   // 近 10 日每日高低點、前後各 3 日的轉折點、只列現價 ±25% 內、壓力與支撐各最多 4 層；合併寬度沿用 DP.merge（3%）
-function priceLevels(id,E){
-  const c=co(id), i=E?.i; if(!c||i==null||i<20) return null;
-  const px=adjPx(c.px), s=Math.max(0,i-DP.look+1);
-  for(let t=Math.max(0,s-6);t<=i;t++) for(let k=1;k<5;k++) if(!(px[t][k]>0&&px[t][k]<Infinity)) return {bad:true};
-  const close=px[i][4], md=t=>px[t][0].slice(5).replace('-','/'), up=[], dn=[];
+const LW={half:40, minW:.01, hi:1.3, lo:.7};   // 量能輕重：半衰期 40 個交易日；區間不足 1% 時以中心價上下 0.5% 估算；每 1% 價格寬度的量 ≥ 平均 1.3 倍為重、< 0.7 倍為輕（初始參數）
+/* 區間估計成交量：近 120 日每日成交張數依當日高低價平均分攤到各價位（日線估計，非逐筆分價量） */
+function zoneVol(px,i,lo,hi){
+  const s=Math.max(0,i-DP.look+1); if(hi/lo-1<LW.minW){ const c=Math.sqrt(lo*hi), k=Math.sqrt(1+LW.minW); lo=c/k; hi=c*k; }
+  let raw=0,w=0,W=0,mn=Infinity,mx=0;
+  for(let t=s;t<=i;t++){ const L=px[t][3],H=px[t][2],V=px[t][5]||0,d=Math.pow(.5,(i-t)/LW.half), r=H>L?Math.max(0,Math.min(hi,H)-Math.max(lo,L))/(H-L):L>=lo&&L<=hi?1:0; raw+=V*r; w+=V*r*d; W+=V*d; mn=Math.min(mn,L); mx=Math.max(mx,H); }
+  let v20=0,n=0; for(let t=Math.max(0,i-19);t<=i;t++){ v20+=px[t][5]||0; n++; } v20/=n;
+  const x=W>0&&mx>mn?(w/Math.log(hi/lo))/(W/Math.log(mx/mn)):null;
+  return {raw,days:v20>0?raw/v20:null,x,g:x==null?null:x>=LW.hi?'重':x<LW.lo?'輕':'中'};
+}
+function levelZones(px,i){   // 壓力與支撐分區（含量能），只用第 i 日以前的行情；行情有 0 或缺漏時回傳 null
+  const s=Math.max(0,i-DP.look+1), close=px[i][4], up=[], dn=[];
+  for(let t=Math.max(0,s-6);t<=i;t++) for(let k=1;k<5;k++) if(!(px[t][k]>0&&px[t][k]<Infinity)) return null;
   const add=(v,k,t)=>{ if(v>close&&v<=close*(1+LV.range)) up.push({v,k,t}); else if(v<close&&v>=close*(1-LV.range)) dn.push({v,k,t}); };
   for(let t=s;t<=i;t++){
     if(t>i-LV.near){ if(px[t][2]>close) add(px[t][2],'近日高點',t); if(t<i&&px[t][3]<close) add(px[t][3],'近日低點',t); continue; }   // 最新交易日低點另列一行
@@ -1928,9 +1936,16 @@ function priceLevels(id,E){
   volNodes(px,i).forEach(v=>add(v,'成交密集區',null));
   // 由靠近現價的一端往外合併，每區寬度不超過 3%
   const zone=(a,dir)=>{ a.sort((x,y)=>dir*(x.v-y.v)); const Z=[]; for(const p of a){ const z=Z.at(-1); if(z&&Math.max(p.v/z.a,z.a/p.v)-1<=DP.merge){ z.b=p.v; z.p.push(p); } else Z.push({a:p.v,b:p.v,p:[p]}); } return Z.slice(0,LV.max); };
+  const fin=z=>({...z,lo:Math.min(z.a,z.b),hi:Math.max(z.a,z.b),vol:zoneVol(px,i,Math.min(z.a,z.b),Math.max(z.a,z.b))});
+  return {up:zone(up,1).map(fin),dn:zone(dn,-1).map(fin)};
+}
+function priceLevels(id,E){
+  const c=co(id), i=E?.i; if(!c||i==null||i<20) return null;
+  const px=adjPx(c.px), Z=levelZones(px,i); if(!Z) return {bad:true};
+  const close=px[i][4], md=t=>px[t][0].slice(5).replace('-','/');
   const why=z=>['近日高點','近日低點','前波高點','前波低點'].map(k=>{ const q=z.p.filter(p=>p.k===k).sort((x,y)=>y.t-x.t); return q.length?k+' '+q.slice(0,3).map(p=>md(p.t)).join('、')+(q.length>3?` 等 ${q.length} 日`:''):''; }).concat(z.p.some(p=>p.k==='成交密集區')?'成交密集區':'').filter(Boolean).join('；');
-  const row=(z,k,n)=>({k,n,lo:Math.min(z.a,z.b),hi:Math.max(z.a,z.b),d:z.a/close-1,m:why(z)});
-  const R=[...zone(up,1).map((z,n)=>row(z,'壓力',n+1)),...zone(dn,-1).map((z,n)=>row(z,'支撐',n+1))];
+  const row=(z,k,n)=>({k,n,lo:z.lo,hi:z.hi,d:z.a/close-1,m:why(z),vol:z.vol});
+  const R=[...Z.up.map((z,n)=>row(z,'壓力',n+1)),...Z.dn.map((z,n)=>row(z,'支撐',n+1))];
   const one=(k,v,m)=>{ if(v!=null&&isFinite(v)&&v>0) R.push({k,lo:v,hi:v,d:v/close-1,m}); };
   one('現價',close,`${md(i)} 收盤價`);
   if(px[i][3]<close) one('當日低點',px[i][3],`${md(i)} 最低價，跌破代表短線轉弱`);
@@ -1941,15 +1956,84 @@ function priceLevels(id,E){
   R.sort((a,b)=>b.hi-a.hi||b.lo-a.lo);
   return {R,close,date:px[i][0],held};
 }
+/* ---------- 盤中價：手動輸入，或以自己的富果行情金鑰自動取得；只用於價位表，不寫入日線，也不影響四道閘門 ---------- */
+const FUGLE='https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/';
+const fgKey=()=>{ try{ return LS.getItem('compass-fugle')||''; }catch(e){ return ''; } };
+const tpNow=()=>new Date(Date.now()+8*36e5).toISOString();   // 台北時間（ISO 字串，只取日期與時分）
+function liveAll(){ if(!S.live){ try{ S.live=JSON.parse(LS.getItem('compass-live')||'{}')||{}; }catch(e){ S.live={}; } } return S.live; }
+function liveSet(id,q){ const o=liveAll(), d=tpNow().slice(0,10); for(const k in o) if(o[k]?.d<d) delete o[k]; if(q) o[id]=q; else delete o[id]; try{ LS.setItem('compass-live',JSON.stringify(o)); }catch(e){} }
+function liveOf(id,date){ const q=liveAll()[id]; return q&&q.px>0&&q.d===tpNow().slice(0,10)&&q.d>date?q:null; }   // 只用今天的報價；日線已含今天時自動失效
+function fugleQuote(j,id){   // 富果 v1.0 intraday quote：closePrice 為最後成交價，total.tradeVolume 為累計成交張數
+  if(!j||String(j.symbol)!==id||!/^\d{4}-\d{2}-\d{2}$/.test(j.date||'')||!(+j.closePrice>0)) return null;
+  const u=+(j.closeTime||j.lastUpdated), t=u>0?new Date(u/1000+8*36e5).toISOString().slice(11,16):'';
+  return {d:j.date,px:+j.closePrice,v:+j.total?.tradeVolume>0?Math.round(+j.total.tradeVolume):null,t,src:'富果'};
+}
+async function liveFetch(id,quiet){
+  const k=fgKey(); if(!k||liveFetch.busy) return; liveFetch.busy=true; (liveFetch.at=liveFetch.at||{})[id]=Date.now();
+  let msg='';
+  try{ const r=await fetch(FUGLE+encodeURIComponent(id),{headers:{'X-API-KEY':k}});
+    if(r.status===401||r.status===403) msg='富果行情金鑰無效或沒有權限，請重新設定';
+    else if(r.status===429) msg='富果行情每分鐘次數已用完，請稍後再試';
+    else if(!r.ok) msg='富果行情暫時無法取得（'+r.status+'）';
+    else { const q=fugleQuote(await r.json(),id);
+      if(!q) msg='富果目前沒有這檔的成交價'; else if(q.d!==tpNow().slice(0,10)) msg='今天還沒有盤中成交價'; else { liveSet(id,q); if(!quiet) msg='已更新盤中價 '+nf(q.px); } } }
+  catch(e){ msg='無法連線到富果行情，請稍後再試'; }
+  liveFetch.busy=false; if(msg&&!quiet) toast(msg);
+  if(S.view==='signal'&&S.sigId===id&&!['lvPx','lvVol'].includes(document.activeElement?.id)) render();
+}
+function liveAuto(id,date){   // 開啟頁面時補抓一次：台北時間週一至週五 09:00 之後、日線尚未含今天、距上次超過 1 分鐘
+  const t=tpNow(), wd=new Date(t).getUTCDay(); if(!fgKey()||date>=t.slice(0,10)||wd<1||wd>5||t.slice(11,16)<'09:00'||Date.now()-((liveFetch.at||{})[id]||0)<6e4) return;
+  (liveFetch.at=liveFetch.at||{})[id]=Date.now(); setTimeout(()=>liveFetch(id,true),0);
+}
+function fugleModal(){
+  const k=fgKey();
+  modal(`<button class="btn sm ghost x" data-act="close">關閉</button><h3>盤中價自動取得（富果行情）</h3>
+    <p style="font-size:13.5px;color:var(--muted);margin:4px 0 10px">富果的基本方案可免費申請，日內行情每分鐘 60 次。金鑰只儲存在這個瀏覽器，不會放進網站程式碼，也不會同步到其他裝置。</p>
+    <ol style="font-size:13.5px;padding-left:20px;margin:0 0 12px;display:grid;gap:4px"><li>到 <a href="https://developer.fugle.tw/" target="_blank" rel="noopener">富果開發者網站</a> 登入並申請行情 API 金鑰</li><li>複製金鑰，貼到下方，按「儲存」</li></ol>
+    <div class="field"><label for="fgTok">富果行情金鑰</label><input id="fgTok" type="password" autocomplete="off" placeholder="${k?'已設定（重新貼上可更換）':''}"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">${k?'<button class="btn danger" data-act="fgRemove">移除金鑰</button>':''}<button class="btn pri" data-act="fgSave">儲存</button></div>`);
+}
+/* ---------- 突破條件：只看量能與法人，收盤後判讀（50 檔歷史驗證中有幫助的兩項；碰觸次數與大盤方向沒有幫助，不列） ---------- */
+const BK={vol:1.5, win:20, inst:5};
+function breakCond(id,E,Q){
+  const c=co(id), px=adjPx(c.px), i=E.i; if(i<BK.win+1) return null;
+  const med=(a,b)=>{ const x=[]; for(let t=a;t<=b;t++) x.push(px[t][5]||0); x.sort((p,q)=>p-q); return x[x.length>>1]; };
+  const need=med(i-BK.win,i-1)*BK.vol, next=med(i-BK.win+1,i)*BK.vol, v=px[i][5], R={date:px[i][0],v,need,next,V:need>0?v>=need:null};
+  const m=new Map((chipOf(id)?.inst||[]).map(r=>[r[0],r])), w=px.slice(i-BK.inst+1,i+1).map(x=>m.get(x[0]));
+  R.instTo=[...m.keys()].sort().at(-1)||null; R.n5=w.every(Boolean)?w.reduce((a,r)=>a+(r[1]||0)+(r[2]||0),0):null; R.I=R.n5==null?null:R.n5>0;
+  const Z=levelZones(px,i-1), z=Z?.up[0]; if(z) R.hit={lo:z.lo,hi:z.hi,g:z.vol.g,h:px[i][2],on:px[i][2]>=z.lo};
+  if(Q?.v) R.live={v:Q.v,ok:Q.v>=next}; return R;
+}
+function breakPanel(id,E,Q){
+  const B=breakCond(id,E,Q); if(!B) return '';
+  const D=B.date.slice(5).replace('-','/'), tag=x=>x==null?'<span class="st na">資料不足</span>':x?'<span class="st good">符合</span>':'<span class="st na">未符合</span>', zh=v=>nf(Math.abs(v),0)+' 張';
+  const n=B.V==null||B.I==null?null:(B.V?1:0)+(B.I?1:0);
+  const row=(t,s,d)=>`<div class="bt-it">${s}<div><b>${t}</b><small>${d}</small></div></div>`;
+  return `<div class="bt-rule" id="bk-${id}" style="margin-top:12px"><div class="bt-rt" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>突破條件｜${D} 收盤後判讀</span>${n==null?'<span class="st na">資料不足</span>':`<span class="st ${n===2?'good':n?'warn':'na'}">符合 ${n}／2 項</span>`}</div>
+    ${row('量能',tag(B.V),`當日 ${zh(B.v)}，門檻 ${zh(B.need)}（前 ${BK.win} 日中位量的 ${BK.vol} 倍）`)}
+    ${row('法人',tag(B.I),B.n5==null?`外資＋投信近 ${BK.inst} 日資料不完整${B.instTo?'（只到 '+B.instTo.slice(5).replace('-','/')+'）':''}，請按「更新此公司」`:`外資＋投信近 ${BK.inst} 日合計${B.n5>0?'買超':B.n5<0?'賣超':'買賣平衡'} ${B.n5?zh(B.n5):''}`)}
+    ${B.live?row('今日盤中量',`<span class="st ${B.live.ok?'warn':'na'}">${B.live.ok?'已達門檻':'未達門檻'}</span>`,`累計 ${zh(B.live.v)}，今日門檻 ${zh(B.next)}；收盤後的全天量才算數`):row('下一個交易日的量能門檻','<span class="st na">參考</span>',`全天 ${zh(B.next)} 以上`)}
+    <p class="cap" style="margin:8px 0 0">${B.hit?`${D} 最高 ${nf(B.hit.h)}，${B.hit.on?'已碰到':'沒有碰到'}前一日列出的壓力 1（${B.hit.hi/B.hit.lo-1<.0005?nf(B.hit.lo):nf(B.hit.lo)+'～'+nf(B.hit.hi)}${B.hit.g?'，量能'+B.hit.g:''}）${B.hit.on?'。':'，以下比率不適用於這一天。'}`:''}歷史驗證（50 檔、2023/12–2026/12）：碰到「重」壓力後 20 個交易日內突破的比率，兩項都符合 56.0%、只符合一項約 44%、都不符合 38.1%；「中」「輕」壓力差別不明顯。突破後能否續漲看不出差別，<b>不是買進訊號</b>。</p></div>`;
+}
 function levelPanel(id,E){
   const X=priceLevels(id,E); if(!X) return '';
-  const head=`<div class="tr-head"><div><b style="font-size:16px">價位觀察表</b><div class="cap" style="margin:2px 0 0">${X.bad?'近期行情有價格為 0 或缺漏的交易日，暫不列出。':`以 ${X.date} 收盤價為準，由高到低排列；區間的「距現價」以靠近現價的一端計算。`}</div></div></div>`;
+  const Q=X.bad?null:liveOf(id,X.date); if(!X.bad) liveAuto(id,X.date);
+  const head=`<div class="tr-head"><div><b style="font-size:16px">價位觀察表</b><div class="cap" style="margin:2px 0 0">${X.bad?'近期行情有價格為 0 或缺漏的交易日，暫不列出。':`壓力與支撐依 ${X.date} 收盤價分類，由高到低排列；區間的距離以靠近的一端計算。${Q?'盤中不重新分類，壓力列在盤中價下方表示盤中已越過，收盤才算數。':''}`}</div></div></div>`;
   if(X.bad) return `<div class="panel" id="lv-${id}" style="margin:14px 0 16px">${head}</div>`;
-  const tone={壓力:'warn',支撐:'good',停損:'bad',目標:'good'};
+  const tone={壓力:'warn',支撐:'good',停損:'bad',目標:'good'}, lots=v=>v>=1e4?nf(v/1e4,1)+' 萬張':nf(v,0)+' 張';
+  const base=X.close, rows=X.R.map(r=>r.k==='現價'?{...r,k:'收盤價'}:r);
+  if(Q){ const at=rows.findIndex(r=>r.hi<Q.px); rows.splice(at<0?rows.length:at,0,{k:'盤中價',lo:Q.px,hi:Q.px,d:Q.px/X.close-1,m:`今日 ${Q.t||'—'} ${Q.src}${Q.v?'，累計 '+nf(Q.v,0)+' 張':''}`}); }
+  const ld=r=>Q.px>=r.lo&&Q.px<=r.hi&&r.hi>r.lo?0:(Q.px<r.lo?r.lo:r.hi)/Q.px-1, inZ=r=>r.hi>r.lo&&Q.px>=r.lo&&Q.px<=r.hi;
+  const bar=`<div class="tr-form" style="margin-top:10px"><div class="field"><label for="lvPx">盤中價（元）</label><input id="lvPx" type="number" min="0" step="0.01" inputmode="decimal" value="${Q?esc(String(Q.px)):''}" placeholder="${base?nf(base).replace(/,/g,''):''}" style="width:120px"></div>
+    <div class="field"><label for="lvVol">累計成交量（張，選填）</label><input id="lvVol" type="number" min="0" step="1" inputmode="numeric" value="${Q?.v?esc(String(Q.v)):''}" style="width:140px"></div>
+    <button class="btn sm pri" data-act="lvSet">套用</button>${Q?'<button class="btn sm ghost" data-act="lvClr">清除</button>':''}${fgKey()?'<button class="btn sm" data-act="lvGet">↻ 取得盤中價</button>':''}<button class="btn sm ghost" data-act="fgSetup">${fgKey()?'✓ 富果金鑰':'設定自動取得'}</button></div>`;
   return `<div class="panel" id="lv-${id}" style="margin:14px 0 16px">${head}
-    <div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>類別</th><th class="r">價位（元）</th><th class="r">距現價</th><th style="text-align:left">依據</th></tr></thead><tbody>
-    ${X.R.map(r=>`<tr class="${r.k==='成本'?'tr-cost':''}"${r.k==='現價'?' style="background:var(--sunk);font-weight:700"':''}><td style="white-space:nowrap">${tone[r.k]?`<span class="st ${tone[r.k]}">${r.k}${r.n?' '+r.n:''}</span>`:r.k}</td><td class="r num" style="white-space:nowrap">${r.hi/r.lo-1<.0005?nf(r.hi):nf(r.lo)+'～'+nf(r.hi)}</td><td class="r num ${cls(r.d)}">${r.k==='現價'?'—':pct(r.d)}</td><td class="cap" style="margin:0;white-space:normal;text-align:left">${esc(r.m)}</td></tr>`).join('')}</tbody></table></div>
-    <p class="cap" style="margin:8px 0 0">壓力與支撐取自近 10 日每日高低點、近 120 日轉折高低點與成交密集區，相距 3% 內併為一區，編號 1 最靠近現價，只列現價上下 25% 內。此表用來規劃停損、停利與部位，<b>不是買進訊號</b>：先前驗證中，在支撐價位承接並未穩定優於直接承接。不影響四道閘門判定，也不含法人、融資等籌碼資料。</p></div>`;
+    ${bar}<div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>類別</th><th class="r">價位（元）</th>${Q?'<th class="r">距盤中價</th>':''}<th class="r">距收盤</th><th class="r">估計成交量</th><th style="text-align:left">量能</th><th style="text-align:left">依據</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr class="${r.k==='成本'?'tr-cost':''}"${r.k===(Q?'盤中價':'收盤價')?' style="background:var(--sunk);font-weight:700"':''}><td style="white-space:nowrap">${tone[r.k]?`<span class="st ${tone[r.k]}">${r.k}${r.n?' '+r.n:''}</span>`:r.k}</td><td class="r num" style="white-space:nowrap">${r.hi/r.lo-1<.0005?nf(r.hi):nf(r.lo)+'～'+nf(r.hi)}</td>${Q?`<td class="r num ${inZ(r)?'':cls(ld(r))}">${r.k==='盤中價'?'—':inZ(r)?'區間內':pct(ld(r))}</td>`:''}<td class="r num ${cls(r.d)}">${r.k==='收盤價'?'—':pct(r.d)}</td>${r.vol?`<td class="r num" style="white-space:nowrap">${lots(r.vol.raw)}<div class="cap" style="margin:0">${r.vol.days!=null?'約 '+nf(r.vol.days,1)+' 日均量':''}</div></td><td style="white-space:nowrap;text-align:left">${r.vol.g?`<span class="st ${r.k==='支撐'?'na':r.vol.g==='重'?'bad':r.vol.g==='中'?'warn':'na'}">${r.vol.g}</span> <span class="cap num" style="margin:0">${r.vol.x.toFixed(1)}×</span>`:'—'}</td>`:'<td class="r cap" style="margin:0">—</td><td class="cap" style="margin:0">—</td>'}<td class="cap" style="margin:0;white-space:normal;text-align:left">${esc(r.m)}</td></tr>`).join('')}</tbody></table></div>
+    ${breakPanel(id,E,Q)}
+    <p class="cap" style="margin:8px 0 0">壓力與支撐取自近 10 日每日高低點、近 120 日轉折高低點與成交密集區，相距 3% 內併為一區，編號 1 最靠近收盤價，只列收盤價上下 25% 內。此表用來規劃停損、停利與部位，<b>不是買進訊號</b>：先前驗證中，在支撐價位承接並未穩定優於直接承接。不影響四道閘門判定，也不含法人、融資等籌碼資料。</p>
+    <p class="cap" style="margin:6px 0 0"><b>量能</b>：把近 120 日每天的成交張數依當日高低價平均分攤，估計落在該區間的張數；「日均量」用近 20 日平均。輕、中、重比較的是每 1% 價格寬度的量（近期加重，半衰期 40 日），倍數為相對這 120 日的平均：1.3 倍以上為重、不到 0.7 倍為輕。這是曾經成交的量，不等於仍套牢的張數。</p>
+    <p class="cap" style="margin:6px 0 0"><b>輕重的歷史驗證（50 檔、2023/12–2026/12）</b>：股價碰到「壓力 1」後，重的突破率 43.5%、輕的 52.8%；但輕的區間通常較窄，扣除區間寬度影響後只差約 4 個百分點，且主要來自 2026 年，證據偏弱。支撐的輕重看不出差別，因此支撐只以灰色標示。輕重僅供參考，不宜單獨作為買賣依據。</p></div>`;
 }
 function trHold(id,price){ const P=trPos(id); if(!P?.sh) return ''; const u=price!=null?price/P.avg-1:null;
   return `<span class="tg" style="border-color:${TR_COL};color:${TR_COL}">持有 ${trQty(P.sh)}${u!=null?'｜'+pct(u,true,1):''}</span>`; }
@@ -2391,6 +2475,15 @@ const A={
   ghSetup:()=>ghModal(), fmSetup:()=>fmModal(),
   fmSave:async()=>{ const v=$('#fmTok').value.trim(); if(!v){ closeModal(); return; } if(!/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(v)){ toast('金鑰格式不正確，請從 FinMind 會員頁按「複製」後貼上'); return; }
     try{ LS.setItem('compass-fm',v); }catch(e){ toast('此瀏覽器無法儲存金鑰'); return; } S.direct=null; closeModal(); renderFoot(); toast('已儲存 FinMind 金鑰，之後下載資料會使用會員額度'); fetchMissing(); },
+  fgSetup:()=>fugleModal(),
+  fgSave:()=>{ const v=$('#fgTok').value.trim(); if(!v){ closeModal(); return; } if(!/^[\x21-\x7e]{20,}$/.test(v)){ toast('金鑰格式不正確，請從富果開發者網站複製後貼上'); return; }
+    try{ LS.setItem('compass-fugle',v); }catch(e){ toast('此瀏覽器無法儲存金鑰'); return; } closeModal(); if(S.view==='signal'&&S.sigId) liveFetch(S.sigId); },
+  fgRemove:()=>{ try{ LS.removeItem('compass-fugle'); }catch(e){} closeModal(); toast('已移除富果金鑰'); render(); },
+  lvGet:()=>liveFetch(S.sigId),
+  lvClr:()=>{ liveSet(S.sigId,null); render(); },
+  lvSet:()=>{ const id=S.sigId, v=+($('#lvPx')?.value||0), q=+($('#lvVol')?.value||0), d=tpNow().slice(0,10), l=co(id)?.px.at(-1); if(!(v>0)) return toast('請輸入盤中價');
+    if(l&&l[0]>=d) return toast('今天的收盤資料已經入表，不需要盤中價'); if(l&&Math.abs(v/l[4]-1)>.3) return toast('與最近收盤價相差超過 30%，請確認是否輸入錯誤');
+    liveSet(id,{d,px:v,v:q>0?Math.round(q):null,t:tpNow().slice(11,16),src:'手動輸入'}); render(); if(l&&Math.abs(v/l[4]-1)>.105) toast('與最近收盤價相差超過 10%，請確認價格'); },
   fmRemove:()=>{ try{ LS.removeItem('compass-fm'); }catch(e){} S.direct=null; closeModal(); renderFoot(); toast('已移除 FinMind 金鑰'); },
   ghSave:()=>{ const v=$('#ghTok').value.trim(); if(v){ if(!/^(github_pat_|ghp_)/.test(v)){ toast('權杖格式不正確，應以 github_pat_ 開頭'); return; } try{ LS.setItem('compass-gh',v); }catch(e){ toast('此瀏覽器無法儲存權杖'); return; } } closeModal(); toast('同步中…'); ghRun(true); },
   ghNow:()=>{ closeModal(); toast('同步中…'); ghRun(true); },
