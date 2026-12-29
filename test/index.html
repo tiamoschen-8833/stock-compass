@@ -2042,11 +2042,19 @@ function posPanel(id,E){
 }
 /* ---------- 價位觀察表：由高到低列出各層壓力、成本、現價、各層支撐；只整理價位，不影響四道閘門，也不是買進訊號 ---------- */
 const LV={near:10, piv:3, range:.25, max:4};   // 近 10 日每日高低點、前後各 3 日的轉折點、只列現價 ±25% 內、壓力與支撐各最多 4 層；合併寬度沿用 DP.merge（3%）
-function priceLevels(id,E){
-  const c=co(id), i=E?.i; if(!c||i==null||i<20) return null;
-  const px=adjPx(c.px), s=Math.max(0,i-DP.look+1);
-  for(let t=Math.max(0,s-6);t<=i;t++) for(let k=1;k<5;k++) if(!(px[t][k]>0&&px[t][k]<Infinity)) return {bad:true};
-  const close=px[i][4], md=t=>px[t][0].slice(5).replace('-','/'), up=[], dn=[];
+const LW={half:40, minW:.01, hi:1.3, lo:.7};   // 量能輕重：半衰期 40 個交易日；區間不足 1% 時以中心價上下 0.5% 估算；每 1% 價格寬度的量 ≥ 平均 1.3 倍為重、< 0.7 倍為輕（初始參數）
+/* 區間估計成交量：近 120 日每日成交張數依當日高低價平均分攤到各價位（日線估計，非逐筆分價量） */
+function zoneVol(px,i,lo,hi){
+  const s=Math.max(0,i-DP.look+1); if(hi/lo-1<LW.minW){ const c=Math.sqrt(lo*hi), k=Math.sqrt(1+LW.minW); lo=c/k; hi=c*k; }
+  let raw=0,w=0,W=0,mn=Infinity,mx=0;
+  for(let t=s;t<=i;t++){ const L=px[t][3],H=px[t][2],V=px[t][5]||0,d=Math.pow(.5,(i-t)/LW.half), r=H>L?Math.max(0,Math.min(hi,H)-Math.max(lo,L))/(H-L):L>=lo&&L<=hi?1:0; raw+=V*r; w+=V*r*d; W+=V*d; mn=Math.min(mn,L); mx=Math.max(mx,H); }
+  let v20=0,n=0; for(let t=Math.max(0,i-19);t<=i;t++){ v20+=px[t][5]||0; n++; } v20/=n;
+  const x=W>0&&mx>mn?(w/Math.log(hi/lo))/(W/Math.log(mx/mn)):null;
+  return {raw,days:v20>0?raw/v20:null,x,g:x==null?null:x>=LW.hi?'重':x<LW.lo?'輕':'中'};
+}
+function levelZones(px,i){   // 壓力與支撐分區（含量能），只用第 i 日以前的行情；行情有 0 或缺漏時回傳 null
+  const s=Math.max(0,i-DP.look+1), close=px[i][4], up=[], dn=[];
+  for(let t=Math.max(0,s-6);t<=i;t++) for(let k=1;k<5;k++) if(!(px[t][k]>0&&px[t][k]<Infinity)) return null;
   const add=(v,k,t)=>{ if(v>close&&v<=close*(1+LV.range)) up.push({v,k,t}); else if(v<close&&v>=close*(1-LV.range)) dn.push({v,k,t}); };
   for(let t=s;t<=i;t++){
     if(t>i-LV.near){ if(px[t][2]>close) add(px[t][2],'近日高點',t); if(t<i&&px[t][3]<close) add(px[t][3],'近日低點',t); continue; }   // 最新交易日低點另列一行
@@ -2057,9 +2065,16 @@ function priceLevels(id,E){
   volNodes(px,i).forEach(v=>add(v,'成交密集區',null));
   // 由靠近現價的一端往外合併，每區寬度不超過 3%
   const zone=(a,dir)=>{ a.sort((x,y)=>dir*(x.v-y.v)); const Z=[]; for(const p of a){ const z=Z.at(-1); if(z&&Math.max(p.v/z.a,z.a/p.v)-1<=DP.merge){ z.b=p.v; z.p.push(p); } else Z.push({a:p.v,b:p.v,p:[p]}); } return Z.slice(0,LV.max); };
+  const fin=z=>({...z,lo:Math.min(z.a,z.b),hi:Math.max(z.a,z.b),vol:zoneVol(px,i,Math.min(z.a,z.b),Math.max(z.a,z.b))});
+  return {up:zone(up,1).map(fin),dn:zone(dn,-1).map(fin)};
+}
+function priceLevels(id,E){
+  const c=co(id), i=E?.i; if(!c||i==null||i<20) return null;
+  const px=adjPx(c.px), Z=levelZones(px,i); if(!Z) return {bad:true};
+  const close=px[i][4], md=t=>px[t][0].slice(5).replace('-','/');
   const why=z=>['近日高點','近日低點','前波高點','前波低點'].map(k=>{ const q=z.p.filter(p=>p.k===k).sort((x,y)=>y.t-x.t); return q.length?k+' '+q.slice(0,3).map(p=>md(p.t)).join('、')+(q.length>3?` 等 ${q.length} 日`:''):''; }).concat(z.p.some(p=>p.k==='成交密集區')?'成交密集區':'').filter(Boolean).join('；');
-  const row=(z,k,n)=>({k,n,lo:Math.min(z.a,z.b),hi:Math.max(z.a,z.b),d:z.a/close-1,m:why(z)});
-  const R=[...zone(up,1).map((z,n)=>row(z,'壓力',n+1)),...zone(dn,-1).map((z,n)=>row(z,'支撐',n+1))];
+  const row=(z,k,n)=>({k,n,lo:z.lo,hi:z.hi,d:z.a/close-1,m:why(z),vol:z.vol});
+  const R=[...Z.up.map((z,n)=>row(z,'壓力',n+1)),...Z.dn.map((z,n)=>row(z,'支撐',n+1))];
   const one=(k,v,m)=>{ if(v!=null&&isFinite(v)&&v>0) R.push({k,lo:v,hi:v,d:v/close-1,m}); };
   one('現價',close,`${md(i)} 收盤價`);
   if(px[i][3]<close) one('當日低點',px[i][3],`${md(i)} 最低價，跌破代表短線轉弱`);
@@ -2074,11 +2089,12 @@ function levelPanel(id,E){
   const X=priceLevels(id,E); if(!X) return '';
   const head=`<div class="tr-head"><div><b style="font-size:16px">價位觀察表</b><div class="cap" style="margin:2px 0 0">${X.bad?'近期行情有價格為 0 或缺漏的交易日，暫不列出。':`以 ${X.date} 收盤價為準，由高到低排列；區間的「距現價」以靠近現價的一端計算。`}</div></div></div>`;
   if(X.bad) return `<div class="panel" id="lv-${id}" style="margin:14px 0 16px">${head}</div>`;
-  const tone={壓力:'warn',支撐:'good',停損:'bad',目標:'good'};
+  const tone={壓力:'warn',支撐:'good',停損:'bad',目標:'good'}, lots=v=>v>=1e4?nf(v/1e4,1)+' 萬張':nf(v,0)+' 張';
   return `<div class="panel" id="lv-${id}" style="margin:14px 0 16px">${head}
-    <div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>類別</th><th class="r">價位（元）</th><th class="r">距現價</th><th style="text-align:left">依據</th></tr></thead><tbody>
-    ${X.R.map(r=>`<tr class="${r.k==='成本'?'tr-cost':''}"${r.k==='現價'?' style="background:var(--sunk);font-weight:700"':''}><td style="white-space:nowrap">${tone[r.k]?`<span class="st ${tone[r.k]}">${r.k}${r.n?' '+r.n:''}</span>`:r.k}</td><td class="r num" style="white-space:nowrap">${r.hi/r.lo-1<.0005?nf(r.hi):nf(r.lo)+'～'+nf(r.hi)}</td><td class="r num ${cls(r.d)}">${r.k==='現價'?'—':pct(r.d)}</td><td class="cap" style="margin:0;white-space:normal;text-align:left">${esc(r.m)}</td></tr>`).join('')}</tbody></table></div>
-    <p class="cap" style="margin:8px 0 0">壓力與支撐取自近 10 日每日高低點、近 120 日轉折高低點與成交密集區，相距 3% 內併為一區，編號 1 最靠近現價，只列現價上下 25% 內。此表用來規劃停損、停利與部位，<b>不是買進訊號</b>：先前驗證中，在支撐價位承接並未穩定優於直接承接。不影響四道閘門判定，也不含法人、融資等籌碼資料。</p></div>`;
+    <div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>類別</th><th class="r">價位（元）</th><th class="r">距現價</th><th class="r">估計成交量</th><th style="text-align:left">量能</th><th style="text-align:left">依據</th></tr></thead><tbody>
+    ${X.R.map(r=>`<tr class="${r.k==='成本'?'tr-cost':''}"${r.k==='現價'?' style="background:var(--sunk);font-weight:700"':''}><td style="white-space:nowrap">${tone[r.k]?`<span class="st ${tone[r.k]}">${r.k}${r.n?' '+r.n:''}</span>`:r.k}</td><td class="r num" style="white-space:nowrap">${r.hi/r.lo-1<.0005?nf(r.hi):nf(r.lo)+'～'+nf(r.hi)}</td><td class="r num ${cls(r.d)}">${r.k==='現價'?'—':pct(r.d)}</td>${r.vol?`<td class="r num" style="white-space:nowrap">${lots(r.vol.raw)}<div class="cap" style="margin:0">${r.vol.days!=null?'約 '+nf(r.vol.days,1)+' 日均量':''}</div></td><td style="white-space:nowrap;text-align:left">${r.vol.g?`<span class="st ${r.vol.g==='重'?'bad':r.vol.g==='中'?'warn':'na'}">${r.vol.g}</span> <span class="cap num" style="margin:0">${r.vol.x.toFixed(1)}×</span>`:'—'}</td>`:'<td class="r cap" style="margin:0">—</td><td class="cap" style="margin:0">—</td>'}<td class="cap" style="margin:0;white-space:normal;text-align:left">${esc(r.m)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="cap" style="margin:8px 0 0">壓力與支撐取自近 10 日每日高低點、近 120 日轉折高低點與成交密集區，相距 3% 內併為一區，編號 1 最靠近現價，只列現價上下 25% 內。此表用來規劃停損、停利與部位，<b>不是買進訊號</b>：先前驗證中，在支撐價位承接並未穩定優於直接承接。不影響四道閘門判定，也不含法人、融資等籌碼資料。</p>
+    <p class="cap" style="margin:6px 0 0"><b>量能</b>：把近 120 日每天的成交張數依當日高低價平均分攤，估計落在該區間的張數；「日均量」用近 20 日平均。輕、中、重比較的是每 1% 價格寬度的量（近期加重，半衰期 40 日），倍數為相對這 120 日的平均：1.3 倍以上為重、不到 0.7 倍為輕。這是曾經成交的量，不等於仍套牢的張數。</p></div>`;
 }
 function trHold(id,price){ const P=trPos(id); if(!P?.sh) return ''; const u=price!=null?price/P.avg-1:null;
   return `<span class="tg" style="border-color:${TR_COL};color:${TR_COL}">持有 ${trQty(P.sh)}${u!=null?'｜'+pct(u,true,1):''}</span>`; }
