@@ -1983,10 +1983,10 @@ function priceLevels(id,E){
 function levelPanel(id,E){
   const X=priceLevels(id,E); if(!X) return '';
   const head=`<div class="tr-head"><div><b style="font-size:16px">價位觀察表</b><div class="cap" style="margin:2px 0 0">${X.bad?'近期行情有價格為 0 或缺漏的交易日，暫不列出。':`以 ${X.date} 收盤價為準，由高到低排列；區間的「距現價」以靠近現價的一端計算。`}</div></div></div>`;
-  if(X.bad) return `<div class="panel" id="lv-${id}" style="margin-top:14px">${head}</div>`;
+  if(X.bad) return `<div class="panel" id="lv-${id}" style="margin:14px 0 16px">${head}</div>`;
   const tone={壓力:'warn',支撐:'good',停損:'bad',目標:'good'};
-  return `<div class="panel" id="lv-${id}" style="margin-top:14px">${head}
-    <div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>類別</th><th class="r">價位（元）</th><th class="r">距現價</th><th>依據</th></tr></thead><tbody>
+  return `<div class="panel" id="lv-${id}" style="margin:14px 0 16px">${head}
+    <div class="tbl-wrap" style="margin-top:10px"><table class="mini-t tr-lv"><thead><tr><th>類別</th><th class="r">價位（元）</th><th class="r">距現價</th><th style="text-align:left">依據</th></tr></thead><tbody>
     ${X.R.map(r=>`<tr class="${r.k==='成本'?'tr-cost':''}"${r.k==='現價'?' style="background:var(--sunk);font-weight:700"':''}><td style="white-space:nowrap">${tone[r.k]?`<span class="st ${tone[r.k]}">${r.k}${r.n?' '+r.n:''}</span>`:r.k}</td><td class="r num" style="white-space:nowrap">${r.hi/r.lo-1<.0005?nf(r.hi):nf(r.lo)+'～'+nf(r.hi)}</td><td class="r num ${cls(r.d)}">${r.k==='現價'?'—':pct(r.d)}</td><td class="cap" style="margin:0;white-space:normal;text-align:left">${esc(r.m)}</td></tr>`).join('')}</tbody></table></div>
     <p class="cap" style="margin:8px 0 0">壓力與支撐取自近 10 日每日高低點、近 120 日轉折高低點與成交密集區，相距 3% 內併為一區，編號 1 最靠近現價，只列現價上下 25% 內。此表用來規劃停損、停利與部位，<b>不是買進訊號</b>：先前驗證中，在支撐價位承接並未穩定優於直接承接。不影響四道閘門判定，也不含法人、融資等籌碼資料。</p></div>`;
 }
