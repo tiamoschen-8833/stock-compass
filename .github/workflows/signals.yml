@@ -1,7 +1,7 @@
 name: 收盤後訊號檢查
 on:
   schedule:
-    # 台北時間週一至週五 15:35、16:05、16:35、17:35（UTC+8）；當日已完成就會略過
+    # 台北時間週一至週五 15:35、16:05、16:35、17:35（UTC+8）；GitHub 常延後數小時執行，程式以 FinMind 最新交易日判斷，該日已完成就會略過
     - cron: '35 7 * * 1-5'
     - cron: '5 8 * * 1-5'
     - cron: '35 8 * * 1-5'
@@ -33,6 +33,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add signals.json
-          git commit -m "收盤訊號 $(TZ=Asia/Taipei date +%F)"
+          git commit -m "收盤訊號 $(node -p "require('./signals.json').date")"
           git pull --rebase origin main
           git push
