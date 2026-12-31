@@ -10,6 +10,7 @@ if (!wl.watch?.length) { console.log('追蹤清單為空'); }
 // FinMind 偶爾回 502／504（非 JSON）：遇到 5xx 或連線失敗時自動重試 3 次（間隔 10、20、40 秒）
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function fetchRetry(url, opts) {
+  if (!String(url).startsWith('https://api.finmindtrade.com/')) return fetch(url, opts); // 網站自己的檔案（signals.json 等）不重試
   for (let i = 0; ; i++) {
     try {
       const r = await fetch(url, opts);
